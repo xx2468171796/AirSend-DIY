@@ -12,10 +12,27 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static DIY_RUNTIME_ACTIVE: AtomicBool = AtomicBool::new(false);
+static TIMER_1MS_ACTIVE: AtomicBool = AtomicBool::new(false);
 static DATA_DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 static LOGGED_ERRORS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
+#[cfg(windows)]
+fn enable_1ms_multimedia_timer() {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn timeBeginPeriod(uPeriod: u32) -> u32;
+    }
+    if !TIMER_1MS_ACTIVE.swap(true, Ordering::SeqCst) {
+        unsafe {
+            timeBeginPeriod(1);
+        }
+        tracing::info!("Windows 1ms multimedia timer activated (0-jitter audio pacing)");
+    }
+}
+
 pub fn activate_runtime(data_dir: Option<PathBuf>) {
+    #[cfg(windows)]
+    enable_1ms_multimedia_timer();
     if let Some(dir) = data_dir {
         let lock = DATA_DIR.get_or_init(|| Mutex::new(None));
         if let Ok(mut slot) = lock.lock() {

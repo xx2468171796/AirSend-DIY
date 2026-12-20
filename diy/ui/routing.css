@@ -155,3 +155,45 @@
   display: flex;
   justify-content: space-between;
 }
+
+.diy-badge-on {
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+}
+
+.diy-badge-standby {
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+}
+
+.diy-sb-mini {
+  margin-top: 14px;
+}
+
+.diy-sb-slider-row {
+  margin-top: 10px;
+}
+
+.diy-sb-vol-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.diy-sb-vol-ctrl input[type="range"] {
+  flex: 1;
+}
+
+.diy-step-btn {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.diy-step-btn:hover {
+  border-color: var(--accent);
+}

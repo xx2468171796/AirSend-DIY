@@ -76,13 +76,13 @@ pub fn latency_frames(latency_ms: u32) -> Result<(u32, u32), ()> {
 pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
     if ultra_enabled {
         LiveStreamOptions {
-            buffer_ms: 32,
-            startup_ms: 8,
+            buffer_ms: 48,
+            startup_ms: 16,
             refill_ms: 16,
             resume_ms: 8,
-            startup_timeout: Duration::from_millis(250),
+            startup_timeout: Duration::from_millis(300),
             sender_capacity: 2,
-            max_age: Some(Duration::from_millis(48)),
+            max_age: Some(Duration::from_millis(80)),
         }
     } else {
         LiveStreamOptions::low_latency()

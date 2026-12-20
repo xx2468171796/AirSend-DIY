@@ -1,0 +1,322 @@
+//! Direct LAN controller for StreamUnlimited StreamSDK soundbars (TCL Q95K / Q85H / B&O).
+//!
+//! Talks directly to `http://<ip>:8080/api/getData` and `POST /api/setData` over raw TCP/HTTP
+//! with zero external HTTP crate dependencies and <5 ms LAN round-trip latency.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::time::Duration;
+
+const NSDK_PORT: u16 = 8080;
+const IO_TIMEOUT: Duration = Duration::from_millis(1200);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SoundbarStatus {
+    pub ip: String,
+    pub reachable: bool,
+    pub model: String,
+    /// `"online"` or `"networkStandby"`
+    pub power: String,
+    /// Hardware master volume `0..=100` (matches front LED display)
+    pub volume: i32,
+    pub max_volume: i32,
+    pub muted: bool,
+    /// Bass `-10.0 ..= 10.0` dB (step 0.5)
+    pub bass: f64,
+    /// Treble `-10.0 ..= 10.0` dB (step 0.5)
+    pub treble: f64,
+    /// Balance `-10.0 ..= 10.0`
+    pub balance: f64,
+    pub loudness: bool,
+    pub eq_enabled: bool,
+    pub postprocessing: bool,
+    /// Front LED brightness: `0` (Off), `25` (Low), `50` (Med), `100` (High)
+    pub display_brightness: i32,
+    pub standby_display: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum SoundbarCommand {
+    SetPower { online: bool },
+    SetVolume { volume: i32 },
+    StepVolume { delta: i32 },
+    SetMute { muted: bool },
+    SetBass { bass: f64 },
+    SetTreble { treble: f64 },
+    SetBalance { balance: f64 },
+    SetLoudness { enabled: bool },
+    SetEq { enabled: bool },
+    SetPostprocessing { enabled: bool },
+    SetDisplayBrightness { brightness: i32 },
+    SetStandbyDisplay { enabled: bool },
+    SetMaxVolume { max_volume: i32 },
+    MediaTransport { action: String },
+}
+
+fn http_request(ip: IpAddr, method: &str, path_and_query: &str, body: Option<&str>) -> Result<String, String> {
+    let addr = SocketAddr::new(ip, NSDK_PORT);
+    let mut stream = TcpStream::connect_timeout(&addr, IO_TIMEOUT)
+        .map_err(|e| format!("connect {addr}: {e}"))?;
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+
+    let payload = body.unwrap_or("");
+    let req = if method == "POST" {
+        format!(
+            "POST {path_and_query} HTTP/1.1\r\nHost: {ip}:{NSDK_PORT}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        )
+    } else {
+        format!(
+            "GET {path_and_query} HTTP/1.1\r\nHost: {ip}:{NSDK_PORT}\r\nConnection: close\r\n\r\n"
+        )
+    };
+    stream.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))?;
+
+    let mut raw = Vec::with_capacity(2048);
+    stream.read_to_end(&mut raw).map_err(|e| format!("read: {e}"))?;
+    let text = String::from_utf8_lossy(&raw);
+    let (headers, rest) = text.split_once("\r\n\r\n").ok_or_else(|| "malformed HTTP response".to_string())?;
+    let status_ok = headers.lines().next().is_some_and(|l| l.contains(" 200 "));
+    let decoded_body = if headers.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        decode_chunked(rest)
+    } else {
+        rest.to_string()
+    };
+    if !status_ok {
+        return Err(format!("HTTP error from soundbar: {headers} | {decoded_body}"));
+    }
+    Ok(decoded_body)
+}
+
+fn decode_chunked(mut input: &str) -> String {
+    let mut out = String::new();
+    while let Some((len_hex, after_len)) = input.split_once("\r\n") {
+        let trimmed = len_hex.split(';').next().unwrap_or("").trim();
+        let Ok(size) = usize::from_str_radix(trimmed, 16) else {
+            break;
+        };
+        if size == 0 {
+            break;
+        }
+        if after_len.len() < size {
+            out.push_str(after_len);
+            break;
+        }
+        out.push_str(&after_len[..size]);
+        input = after_len[size..].strip_prefix("\r\n").unwrap_or(&after_len[size..]);
+    }
+    out
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+pub fn nsdk_get_value(ip: IpAddr, node_path: &str) -> Result<Value, String> {
+    let query = format!("/api/getData?path={}&roles=value", percent_encode(node_path));
+    let body = http_request(ip, "GET", &query, None)?;
+    let parsed: Value = serde_json::from_str(&body).map_err(|e| format!("parse {node_path}: {e}"))?;
+    Ok(parsed.as_array().and_then(|a| a.first().cloned()).unwrap_or(parsed))
+}
+
+pub fn nsdk_set_value(ip: IpAddr, node_path: &str, role: &str, value: Value) -> Result<(), String> {
+    let payload = serde_json::to_string(&json!({
+        "path": node_path,
+        "role": role,
+        "value": value,
+    }))
+    .map_err(|e| e.to_string())?;
+    http_request(ip, "POST", "/api/setData", Some(&payload)).map(|_| ())
+}
+
+/// Ensures the soundbar is woken from `networkStandby` before AirPlay streaming starts,
+/// preserving a safe comfortable volume so power-on never blasts at 70%.
+pub fn ensure_awake_for_streaming(ip: IpAddr, requested_airplay_vol: Option<f32>) {
+    let Ok(power_val) = nsdk_get_value(ip, "powermanager:target") else {
+        return;
+    };
+    let target = power_val
+        .get("powerTarget")
+        .and_then(|p| p.get("target"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if target == "online" {
+        return;
+    }
+    let prev_vol = nsdk_get_value(ip, "player:volume")
+        .ok()
+        .and_then(|v| v.get("i32_").and_then(Value::as_i64))
+        .map(|v| v as i32);
+    let safe_vol = requested_airplay_vol
+        .map(|v| (v.clamp(0.05, 0.50) * 100.0).round() as i32)
+        .or(prev_vol)
+        .unwrap_or(25)
+        .clamp(8, 45);
+
+    tracing::info!(%ip, previous_state = target, safe_vol, "Waking StreamSDK soundbar from standby");
+    let _ = nsdk_set_value(ip, "powermanager:goOnline", "activate", json!(true));
+    std::thread::sleep(Duration::from_millis(350));
+    let _ = nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": safe_vol }));
+}
+
+pub fn query_full_status(ip: IpAddr) -> SoundbarStatus {
+    let power_res = nsdk_get_value(ip, "powermanager:target");
+    if power_res.is_err() {
+        return SoundbarStatus {
+            ip: ip.to_string(),
+            reachable: false,
+            model: "TCL Soundbar".into(),
+            power: "offline".into(),
+            volume: 0,
+            max_volume: 100,
+            muted: false,
+            bass: 0.0,
+            treble: 0.0,
+            balance: 0.0,
+            loudness: false,
+            eq_enabled: true,
+            postprocessing: true,
+            display_brightness: 100,
+            standby_display: true,
+        };
+    }
+
+    let power = power_res
+        .ok()
+        .and_then(|v| v.get("powerTarget")?.get("target")?.as_str().map(ToOwned::to_owned))
+        .unwrap_or_else(|| "online".into());
+    let read_i32 = |path: &str, def: i32| -> i32 {
+        nsdk_get_value(ip, path)
+            .ok()
+            .and_then(|v| v.get("i32_")?.as_i64())
+            .map(|n| n as i32)
+            .unwrap_or(def)
+    };
+    let read_f64 = |path: &str, def: f64| -> f64 {
+        nsdk_get_value(ip, path)
+            .ok()
+            .and_then(|v| v.get("double_").and_then(Value::as_f64).or_else(|| v.get("i32_")?.as_f64()))
+            .unwrap_or(def)
+    };
+    let read_bool = |path: &str, def: bool| -> bool {
+        nsdk_get_value(ip, path)
+            .ok()
+            .and_then(|v| v.get("bool_")?.as_bool())
+            .unwrap_or(def)
+    };
+    let model = nsdk_get_value(ip, "settings:/system/modelName")
+        .ok()
+        .and_then(|v| v.get("string_")?.as_str().map(ToOwned::to_owned))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Q95K".into());
+
+    SoundbarStatus {
+        ip: ip.to_string(),
+        reachable: true,
+        model: format!("TCL {model}"),
+        power,
+        volume: read_i32("player:volume", 25),
+        max_volume: read_i32("player:maxVolume", 100),
+        muted: read_bool("settings:/mediaPlayer/mute", false),
+        bass: read_f64("settings:/mediaPlayer/bass", 0.0),
+        treble: read_f64("settings:/mediaPlayer/treble", 0.0),
+        balance: read_f64("settings:/mediaPlayer/balance", 0.0),
+        loudness: read_bool("settings:/mediaPlayer/loudness", false),
+        eq_enabled: read_bool("settings:/mediaPlayer/equalizerOnOff", true),
+        postprocessing: read_bool("settings:/mediaPlayer/postprocessing", true),
+        display_brightness: read_i32("settings:/ui/displayBrightness", 100),
+        standby_display: read_bool("settings:/ui/standbyScreenEnable", true),
+    }
+}
+
+pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatus, String> {
+    let clamp_tone = |v: f64| ((v.clamp(-10.0, 10.0) * 2.0).round()) / 2.0;
+    match cmd {
+        SoundbarCommand::SetPower { online } => {
+            if online {
+                ensure_awake_for_streaming(ip, None);
+            } else {
+                nsdk_set_value(ip, "powermanager:goNetworkStandby", "activate", json!(true))?;
+            }
+        }
+        SoundbarCommand::SetVolume { volume } => {
+            let v = volume.clamp(0, 100);
+            nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": v }))?;
+        }
+        SoundbarCommand::StepVolume { delta } => {
+            let cur = nsdk_get_value(ip, "player:volume")
+                .ok()
+                .and_then(|v| v.get("i32_")?.as_i64())
+                .unwrap_or(20) as i32;
+            let next = (cur + delta).clamp(0, 100);
+            nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": next }))?;
+        }
+        SoundbarCommand::SetMute { muted } => {
+            nsdk_set_value(ip, "settings:/mediaPlayer/mute", "value", json!({ "type": "bool_", "bool_": muted }))?;
+        }
+        SoundbarCommand::SetBass { bass } => {
+            let b = clamp_tone(bass);
+            nsdk_set_value(ip, "settings:/mediaPlayer/bass", "value", json!({ "type": "double_", "double_": b }))?;
+        }
+        SoundbarCommand::SetTreble { treble } => {
+            let t = clamp_tone(treble);
+            nsdk_set_value(ip, "settings:/mediaPlayer/treble", "value", json!({ "type": "double_", "double_": t }))?;
+        }
+        SoundbarCommand::SetBalance { balance } => {
+            let bal = clamp_tone(balance);
+            nsdk_set_value(ip, "settings:/mediaPlayer/balance", "value", json!({ "type": "double_", "double_": bal }))?;
+        }
+        SoundbarCommand::SetLoudness { enabled } => {
+            nsdk_set_value(ip, "settings:/mediaPlayer/loudness", "value", json!({ "type": "bool_", "bool_": enabled }))?;
+        }
+        SoundbarCommand::SetEq { enabled } => {
+            nsdk_set_value(ip, "settings:/mediaPlayer/equalizerOnOff", "value", json!({ "type": "bool_", "bool_": enabled }))?;
+        }
+        SoundbarCommand::SetPostprocessing { enabled } => {
+            nsdk_set_value(ip, "settings:/mediaPlayer/postprocessing", "value", json!({ "type": "bool_", "bool_": enabled }))?;
+        }
+        SoundbarCommand::SetDisplayBrightness { brightness } => {
+            let b = match brightness {
+                0 => 0,
+                1..=35 => 25,
+                36..=75 => 50,
+                _ => 100,
+            };
+            nsdk_set_value(ip, "settings:/ui/displayBrightness", "value", json!({ "type": "i32_", "i32_": b }))?;
+        }
+        SoundbarCommand::SetStandbyDisplay { enabled } => {
+            nsdk_set_value(ip, "settings:/ui/standbyScreenEnable", "value", json!({ "type": "bool_", "bool_": enabled }))?;
+        }
+        SoundbarCommand::SetMaxVolume { max_volume } => {
+            let m = max_volume.clamp(20, 100);
+            nsdk_set_value(ip, "player:maxVolume", "value", json!({ "type": "i32_", "i32_": m }))?;
+        }
+        SoundbarCommand::MediaTransport { action } => {
+            nsdk_set_value(ip, "player:player/control", "activate", json!({ "control": action }))?;
+        }
+    }
+    Ok(query_full_status(ip))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunked_decoder_reassembles_http_payloads() {
+        let raw = "4\r\n{\"a\"\r\n6\r\n:true}\r\n0\r\n\r\n";
+        assert_eq!(decode_chunked(raw), "{\"a\":true}");
+    }
+}

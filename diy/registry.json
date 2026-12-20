@@ -32,6 +32,16 @@
         "diy/rust/src/tauri_host.rs"
       ],
       "retireWhen": "上游内置完整简体中文词典与托盘快捷音源切换菜单时退役"
+    },
+    {
+      "id": "tcl-soundbar-direct-control",
+      "title": "TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 真音量、静音、B&O 高低音 DSP、屏幕灯光）与 gPTP 1ms 零抖动时钟修复",
+      "modules": [
+        "diy/rust/src/soundbar_control.rs",
+        "diy/rust/src/guard.rs",
+        "diy/ui/soundbar_panel.ts"
+      ],
+      "retireWhen": "上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役"
     }
   ],
   "hookPoints": [
@@ -69,6 +79,27 @@
       "hook": "airsend_diy::hooks::local_input_capacity",
       "feature": "ultra-low-latency-lan",
       "purpose": "将本地输入帧队列收缩至 4 块 (~32ms) 防积压"
+    },
+    {
+      "file": "crates/airplay-core/src/streaming.rs",
+      "anchor": "fn receiver_timing(",
+      "hook": "airsend_diy::hooks::select_timing_protocol",
+      "feature": "tcl-soundbar-direct-control",
+      "purpose": "为支持 PTP 的第三方 AirPlay 2 回音壁（如 TCL Q95K）启用原生 gPTP 时钟，修复 NTP 0ms 丢包无声"
+    },
+    {
+      "file": "crates/airplay-core/src/streaming.rs",
+      "anchor": "open_live_stream: conectando + pairing",
+      "hook": "airsend_diy::hooks::before_connect_receiver",
+      "feature": "tcl-soundbar-direct-control",
+      "purpose": "推流前通过 8080 StreamSDK 接口自动唤醒处于 networkStandby 待机的回音壁并限制安全开机音量"
+    },
+    {
+      "file": "crates/airplay-core/src/streaming.rs",
+      "anchor": "connection establecida — setup() RTP",
+      "hook": "airsend_diy::hooks::recommended_render_delay_ms",
+      "feature": "tcl-soundbar-direct-control",
+      "purpose": "注入匹配回音壁硬件管线保留区的 render_delay_ms"
     },
     {
       "file": "crates/airsend-engine/src/lib.rs",

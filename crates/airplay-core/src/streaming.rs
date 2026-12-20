@@ -231,6 +231,7 @@ fn receiver_timing(
     ptp_capable: bool,
     legacy: bool,
 ) -> TimingProtocol {
+    if let Some(tp) = airsend_diy::hooks::select_timing_protocol(ptp_capable, legacy) { return tp; } // DIY hook
     let os_major = os
         .and_then(|s| s.split('.').next())
         .and_then(|s| s.parse::<u32>().ok());
@@ -461,6 +462,7 @@ async fn prepare_live_stream_once(
         "ntp"
     });
     let began = Instant::now();
+    tokio::task::spawn_blocking({ let ip = descriptor.ip; move || airsend_diy::hooks::before_connect_receiver(ip, initial_volume) }).await.ok(); // DIY hook
     tracing::info!(ip = %descriptor.ip, "open_live_stream: conectando + pairing");
     let mut connection = tokio::time::timeout(
         Duration::from_secs(15),
@@ -478,6 +480,7 @@ async fn prepare_live_stream_once(
         advertised_features, receiver_features = connection.device().features.0,
         "receiver capabilities after /info");
     let began = Instant::now();
+    if let Some(rd) = airsend_diy::hooks::recommended_render_delay_ms(latency_ms) { connection.set_render_delay_ms(rd); } // DIY hook
     tracing::info!("connection establecida — setup() RTP");
     connection
         .setup()

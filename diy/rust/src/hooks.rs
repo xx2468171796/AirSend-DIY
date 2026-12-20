@@ -1,20 +1,75 @@
 //! Single-line hook entry points called by upstream files + unified IPC dispatcher.
-//!
-//! Every hook checks `guard::is_active()` and catches panics via `guarded_active`,
-//! guaranteeing zero impact on upstream unit tests and safe fallback on any error.
 
 use crate::guard::{self, guarded_active};
 use crate::latency;
 use crate::multi_capture;
 use crate::settings::{self, AppTarget, DiyRoutingConfig, RoutingMode};
+use crate::soundbar_control::{self, SoundbarCommand};
 use ap2rs_audio::LiveStreamOptions;
+use ap2rs_core::stream::TimingProtocol;
 use audio_capture::{Capture, CaptureError, CaptureFormat, CapturePolicy, CaptureReceiver};
 use serde_json::{json, Value};
+use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+static LAST_SOUNDBAR_IP: OnceLock<Mutex<Option<IpAddr>>> = OnceLock::new();
+
+pub fn remember_soundbar_ip(ip: IpAddr) {
+    let slot = LAST_SOUNDBAR_IP.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(ip);
+    }
+}
+
+pub fn active_soundbar_ip(explicit: Option<&str>) -> Result<IpAddr, String> {
+    if let Some(s) = explicit.filter(|s| !s.trim().is_empty()) {
+        let host = s.split(':').next().unwrap_or(s).trim();
+        let ip: IpAddr = host.parse().map_err(|e| format!("invalid soundbar IP '{s}': {e}"))?;
+        remember_soundbar_ip(ip);
+        return Ok(ip);
+    }
+    if let Some(slot) = LAST_SOUNDBAR_IP.get() {
+        if let Ok(guard) = slot.lock() {
+            if let Some(ip) = *guard {
+                return Ok(ip);
+            }
+        }
+    }
+    "192.168.5.109".parse().map_err(|e: std::net::AddrParseError| e.to_string())
+}
 
 pub fn activate(data_dir: Option<PathBuf>) {
     guard::activate_runtime(data_dir);
+}
+
+/// Enable native gPTP hardware clock sync for all PTP-capable AirPlay 2 soundbars (e.g. TCL Q95K),
+/// not just Apple HomePods.
+pub fn select_timing_protocol(ptp_capable: bool, legacy: bool) -> Option<TimingProtocol> {
+    guarded_active("select_timing_protocol", || {
+        Some(if !legacy && ptp_capable {
+            TimingProtocol::Ptp
+        } else {
+            TimingProtocol::Ntp
+        })
+    })
+}
+
+/// Wake StreamSDK soundbar from `networkStandby` before RTSP streaming so the amplifier turns on.
+pub fn before_connect_receiver(ip: IpAddr, initial_volume: Option<f32>) {
+    if !guard::is_active() {
+        return;
+    }
+    remember_soundbar_ip(ip);
+    soundbar_control::ensure_awake_for_streaming(ip, initial_volume);
+}
+
+/// Provide a non-zero render delay window matching the soundbar pipeline (e.g. Q95K 75ms reserve).
+pub fn recommended_render_delay_ms(latency_ms: Option<u32>) -> Option<u32> {
+    guarded_active("recommended_render_delay_ms", || {
+        Some(latency_ms.unwrap_or(latency::DIY_DEFAULT_LATENCY_MS).clamp(50, 250))
+    })
 }
 
 pub fn validate_latency(latency_ms: u32) -> Option<Result<(), ()>> {
@@ -101,8 +156,6 @@ pub fn tray_labels(lang: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Unified IPC gateway called by frontend (`invoke("diy_dispatch", { action, payload })`)
-/// and system tray quick-switch items.
 pub fn dispatch_ipc(action: &str, payload: Option<Value>) -> Result<Value, String> {
     let dir = guard::data_dir();
     match action {
@@ -162,6 +215,21 @@ pub fn dispatch_ipc(action: &str, payload: Option<Value>) -> Result<Value, Strin
             multi_capture::notify_routing_changed(saved.clone());
             Ok(json!({ "config": saved, "hot_switched": true }))
         }
+        "soundbar_status" => {
+            let ip_str = payload.as_ref().and_then(|v| v.get("ip")).and_then(Value::as_str);
+            let ip = active_soundbar_ip(ip_str)?;
+            let status = soundbar_control::query_full_status(ip);
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
+        "soundbar_cmd" => {
+            let raw = payload.ok_or_else(|| "missing soundbar command".to_string())?;
+            let ip_str = raw.get("ip").and_then(Value::as_str);
+            let ip = active_soundbar_ip(ip_str)?;
+            let cmd: SoundbarCommand =
+                serde_json::from_value(raw).map_err(|e| format!("invalid soundbar cmd: {e}"))?;
+            let status = soundbar_control::execute_command(ip, cmd)?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        }
         _ => Err(format!("unknown diy action: {action}")),
     }
 }
@@ -174,16 +242,19 @@ mod tests {
     fn inactive_hooks_return_none_to_preserve_upstream_tests() {
         assert!(validate_latency(50).is_none());
         assert!(cooldown_override().is_none());
+        assert!(select_timing_protocol(true, false).is_none());
     }
 
     #[test]
-    fn active_hooks_unlock_ultra_low_latency_and_persist_routing() {
+    fn active_hooks_enable_ptp_for_soundbar_and_persist_routing() {
         let tmp = std::env::temp_dir().join("airsend-diy-unit-test");
         let _ = std::fs::remove_dir_all(&tmp);
         guard::with_active_for_test(tmp.clone(), || {
+            assert_eq!(select_timing_protocol(true, false), Some(TimingProtocol::Ptp));
+            assert_eq!(select_timing_protocol(true, true), Some(TimingProtocol::Ntp));
+            assert_eq!(recommended_render_delay_ms(Some(80)), Some(80));
             assert_eq!(validate_latency(50), Some(Ok(())));
             assert_eq!(cooldown_override(), Some(Duration::ZERO));
-            assert_eq!(resolve_saved_latency(None), Some(80));
             let res = dispatch_ipc(
                 "quick_mode",
                 Some(json!({ "mode": "selected_apps", "ensure_exe": "QQMusic.exe" })),

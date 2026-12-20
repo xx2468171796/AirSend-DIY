@@ -23,6 +23,7 @@
 | `flexible-audio-routing` | 全自由音源路由与播放中零断连热切换（整机 / 多应用混音 / 排除打扰应用） | `diy/rust/src/settings.rs`, `diy/rust/src/win_loopback.rs`, `diy/rust/src/multi_capture.rs`, `diy/ui/routing_panel.ts` | 上游原生支持播放途中不断流热切换多选应用混音、排除黑名单应用及按可执行文件名跨版本匹配时退役 |
 | `ultra-low-latency-lan` | 近距离局域网极速超低延迟引擎（8ms 本地预热 + 30~3000ms 10ms 步进 + 0 秒冷却） | `diy/rust/src/latency.rs`, `diy/rust/src/hooks.rs` | 上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役 |
 | `zh-cn-ui-and-tray` | 原生简体中文界面、回音壁友好展示与系统托盘一键切音源 | `diy/ui/zh_cn.ts`, `diy/ui/enhance.ts`, `diy/rust/src/tauri_host.rs` | 上游内置完整简体中文词典与托盘快捷音源切换菜单时退役 |
+| `tcl-soundbar-direct-control` | TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 真音量、静音、B&O 高低音 DSP、屏幕灯光）与 gPTP 1ms 零抖动时钟修复 | `diy/rust/src/soundbar_control.rs`, `diy/rust/src/guard.rs`, `diy/ui/soundbar_panel.ts` | 上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役 |
 
 ### 上游单行接入点 (`HOOK_POINTS`)
 
@@ -33,6 +34,9 @@
 | `crates/airplay-core/src/streaming.rs` | `fn latency_frames` | `airsend_diy::hooks::latency_frames` | `ultra-low-latency-lan` | 按超低延迟区间映射 AirPlay min/max 采样帧数 |
 | `crates/airplay-core/src/streaming.rs` | `pub fn options(self)` | `airsend_diy::hooks::local_buffer_options` | `ultra-low-latency-lan` | 注入 UltraLow 8ms 预热 / 32ms 上限的本地零积压缓冲策略 |
 | `crates/airplay-core/src/streaming.rs` | `pub fn input_capacity(self)` | `airsend_diy::hooks::local_input_capacity` | `ultra-low-latency-lan` | 将本地输入帧队列收缩至 4 块 (~32ms) 防积压 |
+| `crates/airplay-core/src/streaming.rs` | `fn receiver_timing(` | `airsend_diy::hooks::select_timing_protocol` | `tcl-soundbar-direct-control` | 为支持 PTP 的第三方 AirPlay 2 回音壁（如 TCL Q95K）启用原生 gPTP 时钟，修复 NTP 0ms 丢包无声 |
+| `crates/airplay-core/src/streaming.rs` | `open_live_stream: conectando + pairing` | `airsend_diy::hooks::before_connect_receiver` | `tcl-soundbar-direct-control` | 推流前通过 8080 StreamSDK 接口自动唤醒处于 networkStandby 待机的回音壁并限制安全开机音量 |
+| `crates/airplay-core/src/streaming.rs` | `connection establecida — setup() RTP` | `airsend_diy::hooks::recommended_render_delay_ms` | `tcl-soundbar-direct-control` | 注入匹配回音壁硬件管线保留区的 render_delay_ms |
 | `crates/airsend-engine/src/lib.rs` | `fn latency_cooldown_remaining` | `airsend_diy::hooks::cooldown_override` | `ultra-low-latency-lan` | 移除运行时 10 秒延迟修改冷却锁，支持即改即生效 |
 | `crates/airsend-engine/src/lib.rs` | `fn start_capture(` | `airsend_diy::hooks::start_diy_capture` | `flexible-audio-routing` | 接管音频源捕获为 HotSwitchCapture，支持整机/多软件混音/黑名单排除在播放途中无缝热切换 |
 | `crates/airsend-engine/src/lib.rs` | `pub fn get_experimental_local_buffer` | `airsend_diy::hooks::default_low_latency_buffer` | `ultra-low-latency-lan` | 未显式设置时默认开启低延迟本地缓冲，避免默认 1000ms 本地预缓冲 |

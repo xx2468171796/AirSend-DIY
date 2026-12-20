@@ -1,4 +1,4 @@
-//! Tauri host integration: runtime activation & system tray quick audio-routing menu.
+//! Tauri host integration: runtime activation, audio routing & soundbar tray controls.
 
 use crate::hooks;
 use serde_json::json;
@@ -10,8 +10,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     hooks::activate(dir);
 
     if let Some(tray) = app.tray_by_id("main") {
-        let _ = tray.set_tooltip(Some("AirSend-DIY · 超低延迟无线音频"));
+        let _ = tray.set_tooltip(Some("AirSend-DIY · 超低延迟推流 & 回音壁直控"));
         let show = MenuItemBuilder::with_id("diy_show", "显示 / 隐藏主窗口").build(app)?;
+        let sb_wake = MenuItemBuilder::with_id("diy_sb_wake", "⚡ 回音壁：唤醒开机").build(app)?;
+        let sb_mute = MenuItemBuilder::with_id("diy_sb_mute", "🔇 回音壁：静音 / 取消静音").build(app)?;
+        let sb_standby = MenuItemBuilder::with_id("diy_sb_standby", "🌙 回音壁：待机休眠").build(app)?;
         let mode_all = MenuItemBuilder::with_id("diy_mode_all", "🖥 音源：整机全部声音").build(app)?;
         let mode_apps =
             MenuItemBuilder::with_id("diy_mode_apps", "🎵 音源：仅已选软件 (QQ 音乐等)").build(app)?;
@@ -21,6 +24,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
         let menu = MenuBuilder::new(app)
             .item(&show)
+            .separator()
+            .item(&sb_wake)
+            .item(&sb_mute)
+            .item(&sb_standby)
             .separator()
             .item(&mode_all)
             .item(&mode_apps)
@@ -41,6 +48,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                     }
                 }
             }
+            "diy_sb_wake" => run_tray_soundbar(app_handle, json!({ "cmd": "set_power", "online": true })),
+            "diy_sb_standby" => run_tray_soundbar(app_handle, json!({ "cmd": "set_power", "online": false })),
+            "diy_sb_mute" => toggle_tray_mute(app_handle),
             "diy_mode_all" => apply_tray_mode(app_handle, "system_all"),
             "diy_mode_apps" => apply_tray_mode(app_handle, "selected_apps"),
             "diy_mode_excl" => apply_tray_mode(app_handle, "exclude_apps"),
@@ -55,4 +65,28 @@ fn apply_tray_mode(app: &AppHandle, mode: &str) {
     if let Ok(state) = hooks::dispatch_ipc("quick_mode", Some(json!({ "mode": mode }))) {
         let _ = app.emit("diy://routing-changed", state);
     }
+}
+
+fn run_tray_soundbar(app: &AppHandle, cmd: serde_json::Value) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        if let Ok(status) = hooks::dispatch_ipc("soundbar_cmd", Some(cmd)) {
+            let _ = handle.emit("diy://soundbar-updated", status);
+        }
+    });
+}
+
+fn toggle_tray_mute(app: &AppHandle) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let cur_muted = hooks::dispatch_ipc("soundbar_status", None)
+            .ok()
+            .and_then(|v| v.get("muted")?.as_bool())
+            .unwrap_or(false);
+        if let Ok(status) =
+            hooks::dispatch_ipc("soundbar_cmd", Some(json!({ "cmd": "set_mute", "muted": !cur_muted })))
+        {
+            let _ = handle.emit("diy://soundbar-updated", status);
+        }
+    });
 }
