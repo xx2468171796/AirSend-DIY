@@ -5,6 +5,12 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    fs: { allow: [".."] },
+  },
+  resolve: {
+    alias: {
+      "@tauri-apps/api": new URL("./node_modules/@tauri-apps/api", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+    },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {

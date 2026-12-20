@@ -1,0 +1,19 @@
+{
+  "id": "airsend-diy",
+  "name": "airsend-diy",
+  "category": "tool",
+  "scale": "small",
+  "stack": "Rust + Tauri 2 + TypeScript + Vite",
+  "dependsOn": [],
+  "provides": [],
+  "hub": {
+    "ankottipublic": "http://192.168.110.246:3001/gonggong/ankottipublic.git",
+    "ecosystemHub": "http://192.168.110.246:8771",
+    "standardsVersion": "3.37.0"
+  },
+  "verify": [
+    "node diy/check.mjs",
+    "npm --prefix ui test",
+    "npm --prefix ui run build"
+  ]
+}

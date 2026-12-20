@@ -36,6 +36,7 @@ const AUDIO_DIAGNOSTICS_INTERVAL: Duration = Duration::from_secs(10);
 const LATENCY_CHANGE_COOLDOWN: Duration = Duration::from_secs(10);
 
 fn latency_cooldown_remaining(last_change: Option<Instant>, now: Instant) -> Duration {
+    if let Some(d) = airsend_diy::hooks::cooldown_override() { return d; } // DIY hook
     last_change
         .map(|at| LATENCY_CHANGE_COOLDOWN.saturating_sub(now.saturating_duration_since(at)))
         .unwrap_or(Duration::ZERO)
@@ -1404,6 +1405,7 @@ fn start_capture(
     ),
     audio_capture::CaptureError,
 > {
+    if let Some(res) = airsend_diy::hooks::start_diy_capture(format, policy, options.device_id.clone()) { return res; } // DIY hook
     #[cfg(windows)]
     if let Some(path) = options.application_path {
         return audio_capture::process_loopback::start(format, policy, path);
@@ -1550,9 +1552,11 @@ pub fn get_receiver_preferences(
         return ReceiverPreferences::from_stored(value);
     }
     // Lazy migration: retain the user's existing global settings for first use.
+    let saved_lat = get_latency(app.clone())?;
+    let default_lat = airsend_diy::hooks::default_receiver_latency(saved_lat).unwrap_or_else(|| saved_lat.unwrap_or(3000)); // DIY hook
     Ok(ReceiverPreferences {
-        volume: get_volume(app.clone())?.unwrap_or(0.2),
-        latency_ms: get_latency(app)?.unwrap_or(3000),
+        volume: get_volume(app)?.unwrap_or(0.2),
+        latency_ms: default_lat,
         reconnect: false,
     })
 }
@@ -1652,6 +1656,7 @@ pub fn get_multi_device(app: AppHandle) -> Result<bool, String> {
 }
 
 pub fn get_experimental_local_buffer(app: AppHandle) -> Result<bool, String> {
+    if let Some(v) = airsend_diy::hooks::default_low_latency_buffer(app.store().get(KEY_LOCAL_BUFFER)) { return Ok(v); } // DIY hook
     let store = app.store();
     Ok(store
         .get(KEY_LOCAL_BUFFER)
@@ -1703,6 +1708,7 @@ fn decode_latency(value: &serde_json::Value) -> Option<u32> {
 }
 
 pub fn get_latency(app: AppHandle) -> Result<Option<u32>, String> {
+    if let Some(ms) = airsend_diy::hooks::resolve_saved_latency(app.store().get(KEY_LATENCY)) { return Ok(Some(ms)); } // DIY hook
     let store = app.store();
     Ok(store.get(KEY_LATENCY).as_ref().and_then(decode_latency))
 }

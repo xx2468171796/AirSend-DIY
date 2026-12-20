@@ -1,0 +1,251 @@
+{
+  "upstreamRepo": "https://github.com/Pabldi08/AirSend",
+  "upstreamBranch": "main",
+  "diyBranch": "diy",
+  "features": [
+    {
+      "id": "flexible-audio-routing",
+      "title": "全自由音源路由与播放中零断连热切换（整机 / 多应用混音 / 排除打扰应用）",
+      "modules": [
+        "diy/rust/src/settings.rs",
+        "diy/rust/src/win_loopback.rs",
+        "diy/rust/src/multi_capture.rs",
+        "diy/ui/routing_panel.ts"
+      ],
+      "retireWhen": "上游原生支持播放途中不断流热切换多选应用混音、排除黑名单应用及按可执行文件名跨版本匹配时退役"
+    },
+    {
+      "id": "ultra-low-latency-lan",
+      "title": "近距离局域网极速超低延迟引擎（8ms 本地预热 + 30~3000ms 10ms 步进 + 0 秒冷却）",
+      "modules": [
+        "diy/rust/src/latency.rs",
+        "diy/rust/src/hooks.rs"
+      ],
+      "retireWhen": "上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役"
+    },
+    {
+      "id": "zh-cn-ui-and-tray",
+      "title": "原生简体中文界面、回音壁友好展示与系统托盘一键切音源",
+      "modules": [
+        "diy/ui/zh_cn.ts",
+        "diy/ui/enhance.ts",
+        "diy/rust/src/tauri_host.rs"
+      ],
+      "retireWhen": "上游内置完整简体中文词典与托盘快捷音源切换菜单时退役"
+    }
+  ],
+  "hookPoints": [
+    {
+      "file": "crates/audio-capture/src/lib.rs",
+      "anchor": "pub use queue::",
+      "hook": "capture_channel",
+      "feature": "flexible-audio-routing",
+      "purpose": "公开 capture_channel 供 HotSwitchCapture 建立恒定零断连输出队列"
+    },
+    {
+      "file": "crates/airplay-core/src/streaming.rs",
+      "anchor": "pub fn validate_latency_ms",
+      "hook": "airsend_diy::hooks::validate_latency",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "解锁运行时 30ms~3000ms (10ms 步进) 低延迟校验，保持上游离线单测原样通过"
+    },
+    {
+      "file": "crates/airplay-core/src/streaming.rs",
+      "anchor": "fn latency_frames",
+      "hook": "airsend_diy::hooks::latency_frames",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "按超低延迟区间映射 AirPlay min/max 采样帧数"
+    },
+    {
+      "file": "crates/airplay-core/src/streaming.rs",
+      "anchor": "pub fn options(self)",
+      "hook": "airsend_diy::hooks::local_buffer_options",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "注入 UltraLow 8ms 预热 / 32ms 上限的本地零积压缓冲策略"
+    },
+    {
+      "file": "crates/airplay-core/src/streaming.rs",
+      "anchor": "pub fn input_capacity(self)",
+      "hook": "airsend_diy::hooks::local_input_capacity",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "将本地输入帧队列收缩至 4 块 (~32ms) 防积压"
+    },
+    {
+      "file": "crates/airsend-engine/src/lib.rs",
+      "anchor": "fn latency_cooldown_remaining",
+      "hook": "airsend_diy::hooks::cooldown_override",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "移除运行时 10 秒延迟修改冷却锁，支持即改即生效"
+    },
+    {
+      "file": "crates/airsend-engine/src/lib.rs",
+      "anchor": "fn start_capture(",
+      "hook": "airsend_diy::hooks::start_diy_capture",
+      "feature": "flexible-audio-routing",
+      "purpose": "接管音频源捕获为 HotSwitchCapture，支持整机/多软件混音/黑名单排除在播放途中无缝热切换"
+    },
+    {
+      "file": "crates/airsend-engine/src/lib.rs",
+      "anchor": "pub fn get_experimental_local_buffer",
+      "hook": "airsend_diy::hooks::default_low_latency_buffer",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "未显式设置时默认开启低延迟本地缓冲，避免默认 1000ms 本地预缓冲"
+    },
+    {
+      "file": "crates/airsend-engine/src/lib.rs",
+      "anchor": "pub fn get_latency(",
+      "hook": "airsend_diy::hooks::resolve_saved_latency",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "默认使用 80ms 内网超低延迟档并支持读取 <100ms 的持久化延迟值"
+    },
+    {
+      "file": "crates/airsend-engine/src/lib.rs",
+      "anchor": "pub fn get_receiver_preferences(",
+      "hook": "airsend_diy::hooks::default_receiver_latency",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "新连接回音壁（如 TCL Q95K）首次默认套用 80ms 低延迟而非 3000ms"
+    },
+    {
+      "file": "crates/airsend-engine/src/preferences.rs",
+      "anchor": "pub fn from_stored(",
+      "hook": "airsend_diy::hooks::normalize_stored_latency",
+      "feature": "ultra-low-latency-lan",
+      "purpose": "允许读取持久化的 30~90ms 超低延迟设置而不被强制抬升到 100ms"
+    },
+    {
+      "file": "src-tauri/src/lib.rs",
+      "anchor": "fn tray_labels(",
+      "hook": "airsend_diy::hooks::tray_labels",
+      "feature": "zh-cn-ui-and-tray",
+      "purpose": "为系统托盘提供简体中文标签"
+    },
+    {
+      "file": "src-tauri/src/lib.rs",
+      "anchor": "fn open_latest_release(",
+      "hook": "airsend_diy::hooks::dispatch_ipc",
+      "feature": "flexible-audio-routing",
+      "purpose": "统一 DIY 前端命令网关 diy_dispatch"
+    },
+    {
+      "file": "src-tauri/src/lib.rs",
+      "anchor": "open_latest_release,",
+      "hook": "diy_dispatch,",
+      "feature": "flexible-audio-routing",
+      "purpose": "注册 diy_dispatch 到 Tauri invoke_handler"
+    },
+    {
+      "file": "src-tauri/src/lib.rs",
+      "anchor": "app.manage(tray_items);",
+      "hook": "airsend_diy::tauri_host::install",
+      "feature": "zh-cn-ui-and-tray",
+      "purpose": "激活 DIY 运行时模式并注入托盘快捷切音源菜单"
+    },
+    {
+      "file": "ui/src/i18n.ts",
+      "anchor": "const DICTS:",
+      "hook": "registerDiyLocales",
+      "feature": "zh-cn-ui-and-tray",
+      "purpose": "注入原生简体中文词典并默认优先识别中文系统环境"
+    },
+    {
+      "file": "ui/src/i18n.ts",
+      "anchor": "export function toggleLang()",
+      "hook": "nextDiyLang",
+      "feature": "zh-cn-ui-and-tray",
+      "purpose": "支持中/英/西三语循环切换"
+    },
+    {
+      "file": "ui/src/main.ts",
+      "anchor": "function syncTrayLanguage(",
+      "hook": "lang: string",
+      "feature": "zh-cn-ui-and-tray",
+      "purpose": "放宽托盘语言同步参数类型以兼容 zh"
+    },
+    {
+      "file": "ui/src/main.ts",
+      "anchor": "}, 3000);",
+      "hook": "diy/ui/enhance",
+      "feature": "flexible-audio-routing",
+      "purpose": "挂载自由音源多选/整机热切换面板与低延迟快捷档位"
+    }
+  ],
+  "otherChanges": [
+    {
+      "file": ".gitignore",
+      "feature": "flexible-audio-routing",
+      "what": "忽略本地导出的 /release/ 可执行文件目录",
+      "why": "防止将本地构建产物提交进 Git 仓库",
+      "restore": "在 .gitignore 末尾保留 /release/"
+    },
+    {
+      "file": "Cargo.lock",
+      "feature": "flexible-audio-routing",
+      "what": "记录工作区成员 airsend-diy 依赖锁条目",
+      "why": "Cargo workspace 新增 diy/rust 后自动写入本地成员包信息",
+      "restore": "合并上游后运行 cargo check 自动重新解析即可"
+    },
+    {
+      "file": "Cargo.toml",
+      "feature": "flexible-audio-routing",
+      "what": "在 workspace.members 中加入 \"diy/rust\"",
+      "why": "将独立分层包 airsend-diy 纳入 Cargo 工作区统一编译与测试",
+      "restore": "合并上游冲突时保留 members 末尾的 \"diy/rust\""
+    },
+    {
+      "file": "crates/airplay-core/Cargo.toml",
+      "feature": "ultra-low-latency-lan",
+      "what": "dependencies 末尾增加 airsend-diy = { path = \"../../diy/rust\" }",
+      "why": "供 streaming.rs 单行延迟策略 Hook 调用",
+      "restore": "在 [dependencies] 末尾补回该行"
+    },
+    {
+      "file": "crates/airsend-engine/Cargo.toml",
+      "feature": "flexible-audio-routing",
+      "what": "dependencies 末尾增加 airsend-diy = { path = \"../../diy/rust\" }",
+      "why": "供 start_capture 与冷却/默认延迟单行 Hook 调用",
+      "restore": "在 [dependencies] 末尾补回该行"
+    },
+    {
+      "file": "src-tauri/Cargo.toml",
+      "feature": "zh-cn-ui-and-tray",
+      "what": "dependencies 末尾增加 airsend-diy = { path = \"../diy/rust\", features = [\"tauri-host\"] }",
+      "why": "挂载 diy_dispatch 网关与托盘快捷切音源菜单",
+      "restore": "在 [dependencies] 末尾补回该行"
+    },
+    {
+      "file": "ui/index.html",
+      "feature": "ultra-low-latency-lan",
+      "what": "将 #latency range 的 min 调整为 30、step 调整为 10、value 默认为 80",
+      "why": "允许前端滑块直接调节 30ms~3000ms (10ms 步进) 超低延迟区间",
+      "restore": "恢复 input#latency 的 min=\"30\" step=\"10\" value=\"80\""
+    },
+    {
+      "file": "ui/tsconfig.json",
+      "feature": "flexible-audio-routing",
+      "what": "include 加入 ../diy/ui 并映射 @tauri-apps/* 路径",
+      "why": "让 diy/ui TypeScript 模块独立于 ui/src 之外并通过严格类型检查",
+      "restore": "保留 paths 与 include 中的 ../diy/ui"
+    },
+    {
+      "file": "ui/vite.config.ts",
+      "feature": "flexible-audio-routing",
+      "what": "允许 Vite dev/build 访问上级 ../diy/ui 目录并解析 ui/node_modules",
+      "why": "让 diy/ui 代码完全存放在上游 ui/ 目录之外",
+      "restore": "保留 server.fs.allow 配置"
+    }
+  ],
+  "upstreamPins": [
+    {
+      "file": "crates/audio-capture/src/lib.rs",
+      "fragment": "pub trait Capture: Send + Sync",
+      "consumer": "diy/rust/src/multi_capture.rs",
+      "purpose": "HotSwitchCapture 实现上游 Capture trait 以无缝接入推流泵"
+    },
+    {
+      "file": "crates/airplay-core/src/pairing.rs",
+      "fragment": "pub const HOMEPOD_TRANSIENT_PIN: &str = \"3939\";",
+      "consumer": "TCL Q95K AirPlay 2 瞬态配对",
+      "purpose": "确保 AirPlay 2 免 PIN 瞬态配对协议保持可用"
+    }
+  ]
+}

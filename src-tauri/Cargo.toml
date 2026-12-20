@@ -24,6 +24,7 @@ anyhow = { workspace = true }
 cap-core = { path = "../crates/airplay-core" }
 airsend-engine = { path = "../crates/airsend-engine" }
 audio-encode = { path = "../crates/audio-encode" }
+airsend-diy = { path = "../diy/rust", features = ["tauri-host"] }
 
 [features]
 default = ["custom-protocol"]

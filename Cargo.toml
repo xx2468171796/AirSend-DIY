@@ -7,6 +7,7 @@ members = [
     "crates/audio-encode",
     "crates/airsend-engine",
     "src-tauri",
+    "diy/rust",
 ]
 
 [workspace.package]

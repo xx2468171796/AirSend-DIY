@@ -37,3 +37,4 @@ settings.json
 settings-before-*.json
 confirmed-*-settings.json
 SHA256SUMS.local
+/release/

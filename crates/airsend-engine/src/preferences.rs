@@ -19,7 +19,8 @@ impl ReceiverPreferences {
     /// Migrate only persisted settings; fresh commands still reject zero.
     pub fn from_stored(value: serde_json::Value) -> Result<Self, String> {
         let mut preferences: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        if matches!(preferences.latency_ms, 0 | 50) {
+        if let Some(ms) = airsend_diy::hooks::normalize_stored_latency(preferences.latency_ms) { preferences.latency_ms = ms; } // DIY hook
+        else if matches!(preferences.latency_ms, 0 | 50) {
             preferences.latency_ms = 100;
         }
         preferences.validate()?;

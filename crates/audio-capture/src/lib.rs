@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 mod queue;
 #[cfg(any(windows, test))]
 mod silence;
-pub use queue::{CaptureDiagnostics, CapturePolicy, CaptureReceiver, CaptureSender};
+pub use queue::{capture_channel, CaptureDiagnostics, CapturePolicy, CaptureReceiver, CaptureSender}; // DIY hook
 
 use thiserror::Error;
 

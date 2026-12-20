@@ -55,3 +55,6 @@ version = "0.5"
 [dependencies.ap2rs-discovery]
 package = "airplay-discovery"
 path = "../../vendor/airplay2-rs/crates/airplay-discovery"
+
+[dependencies.airsend-diy]
+path = "../../diy/rust"

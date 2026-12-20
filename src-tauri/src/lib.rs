@@ -323,12 +323,15 @@ fn open_latest_release(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command] fn diy_dispatch(action: String, payload: Option<serde_json::Value>) -> Result<serde_json::Value, String> { airsend_diy::hooks::dispatch_ipc(&action, payload) } // DIY hook
+
 struct TrayItems {
     show: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
 }
 
 fn tray_labels(lang: &str) -> Option<(&'static str, &'static str)> {
+    if let Some(labels) = airsend_diy::hooks::tray_labels(lang) { return Some(labels); } // DIY hook
     match lang {
         "es" => Some(("Mostrar / ocultar ventana", "Salir")),
         "en" => Some(("Show / hide window", "Quit")),
@@ -455,6 +458,7 @@ pub fn run() {
             save_receiver_preferences,
             patch_receiver_preferences,
             open_latest_release,
+            diy_dispatch, // DIY hook
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -464,6 +468,7 @@ pub fn run() {
             app.manage(engine);
             let tray_items = setup_tray(app.handle())?;
             app.manage(tray_items);
+            airsend_diy::tauri_host::install(app.handle())?; // DIY hook
 
             // Cerrar la ventana (X) la oculta en vez de matar el proceso —
             // la app sigue viva en el tray. "Salir" del menú del tray sí

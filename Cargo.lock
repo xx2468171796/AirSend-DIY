@@ -201,9 +201,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "airsend-diy"
+version = "0.3.0"
+dependencies = [
+ "airplay-audio",
+ "audio-capture",
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tracing",
+ "windows 0.57.0",
+ "windows-core 0.57.0",
+]
+
+[[package]]
 name = "airsend-engine"
 version = "0.3.0"
 dependencies = [
+ "airsend-diy",
  "audio-capture",
  "cap-core",
  "crossbeam-channel",
@@ -578,6 +594,7 @@ dependencies = [
  "airplay-core",
  "airplay-discovery",
  "airplay-pairing",
+ "airsend-diy",
  "async-trait",
  "audio-capture",
  "base64 0.22.1",
@@ -768,6 +785,7 @@ dependencies = [
 name = "conexion-airplay"
 version = "0.3.0"
 dependencies = [
+ "airsend-diy",
  "airsend-engine",
  "anyhow",
  "audio-encode",

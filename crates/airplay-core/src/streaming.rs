@@ -33,12 +33,14 @@ pub enum LocalBufferPolicy {
 }
 impl LocalBufferPolicy {
     pub fn options(self) -> LiveStreamOptions {
+        if let Some(opts) = airsend_diy::hooks::local_buffer_options() { return opts; } // DIY hook
         match self {
             Self::Stable => LiveStreamOptions::default(),
             Self::LowLatency => LiveStreamOptions::low_latency(),
         }
     }
     pub fn input_capacity(self) -> usize {
+        if let Some(cap) = airsend_diy::hooks::local_input_capacity() { return cap; } // DIY hook
         match self {
             Self::Stable => QUEUE_CAPACITY,
             Self::LowLatency => 7,
@@ -171,6 +173,7 @@ pub const MAX_LATENCY_MS: u32 = 3000;
 pub const LATENCY_STEP_MS: u32 = 50;
 
 pub fn validate_latency_ms(latency_ms: u32) -> Result<(), StreamError> {
+    if let Some(res) = airsend_diy::hooks::validate_latency(latency_ms) { return res.map_err(|_| StreamError::InvalidLatency(latency_ms)); } // DIY hook
     if (MIN_LATENCY_MS..=MAX_LATENCY_MS).contains(&latency_ms) && latency_ms % LATENCY_STEP_MS == 0
     {
         Ok(())
@@ -182,6 +185,7 @@ pub fn validate_latency_ms(latency_ms: u32) -> Result<(), StreamError> {
 /// The slider controls the upper end of the negotiated AirPlay buffer range.
 /// Receivers can choose their own delay within the range or add more buffering.
 fn latency_frames(latency_ms: u32) -> Result<(u32, u32), StreamError> {
+    if let Some(res) = airsend_diy::hooks::latency_frames(latency_ms) { return res.map_err(|_| StreamError::InvalidLatency(latency_ms)); } // DIY hook
     validate_latency_ms(latency_ms)?;
     let min_ms = (latency_ms / 4).clamp(100, 500).min(latency_ms);
     Ok((min_ms * 44_100 / 1000, latency_ms * 44_100 / 1000))
