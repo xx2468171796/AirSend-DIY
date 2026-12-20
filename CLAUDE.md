@@ -9,11 +9,11 @@
 
 ## Hard Constraints
 1. `main` tracks pristine upstream `Pabldi08/AirSend`; never commit directly to `main`. All custom work goes on `diy`.
-2. Upstream files receive **one-line `// DIY hook` calls only**. All custom Rust and UI logic lives under `diy/rust/` and `diy/ui/`.
-3. Every touch of an upstream file must be registered in `diy/registry.json` and pass `node diy/check.mjs`.
-4. Keep every file under `diy/` ≤ 500 lines and every function ≤ 80 lines.
+2. Upstream files receive **one-line `// DIY hook` calls** (or registered build/protocol entries in `diy/registry.json`). Custom Rust and UI logic lives under `diy/rust/` and `diy/admin-ui/`.
+3. Every UI page in `diy/admin-ui/src/` uses `@ankotti/admin-ui@9.14.1` templates (`T01–T17`) and must pass `npm --prefix diy/admin-ui run audit` with 0 errors and 0 warnings.
+4. Keep every source file under `diy/` ≤ 500 lines and every function ≤ 80 lines.
 
 ## Commands
 - Self-check & regenerate `DIY.md`: `node diy/check.mjs --doc`
-- Frontend tests & build: `npm --prefix ui test && npm --prefix ui run build`
-- Rust tests & release build (with `D:\BuildEnv\cargo\bin` in PATH): `cargo test --workspace && cargo build --release -p airsend`
+- Frontend audit & build: `npm --prefix diy/admin-ui run audit && npm --prefix diy/admin-ui run build`
+- Rust tests & release build: `cargo test -p airsend-diy -p cap-core -p airsend-engine && cargo build --release -p conexion-airplay`

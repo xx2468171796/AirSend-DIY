@@ -3,7 +3,8 @@
   "name": "airsend-diy",
   "category": "tool",
   "scale": "small",
-  "stack": "Rust + Tauri 2 + TypeScript + Vite",
+  "stack": "Rust + Tauri 2 + React 19 + @ankotti/admin-ui 9.14.1",
+  "adminUi": "latest",
   "dependsOn": [],
   "provides": [],
   "hub": {
@@ -13,7 +14,7 @@
   },
   "verify": [
     "node diy/check.mjs",
-    "npm --prefix ui test",
-    "npm --prefix ui run build"
+    "npm --prefix diy/admin-ui run audit",
+    "npm --prefix diy/admin-ui run build"
   ]
 }

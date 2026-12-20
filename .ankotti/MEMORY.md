@@ -1,10 +1,10 @@
 # AirSend-DIY 项目记忆 (L1)
 
-- **定位**：基于 `Pabldi08/AirSend` (v0.3.0) 的 Windows 超低延迟 AirPlay 2 无线音频推流工具（`main` 跟官方上游，`diy` 为定制分支，Gitea: `admin/airsend-diy`）。
-- **目标设备环境**：`TCL Q95K-4953` (`192.168.5.109:7000`, `AirTunes/366.0`, AirPlay 2 瞬态配对, 无损 16-bit/44.1kHz ALAC)，近距离无遮挡 Wi-Fi 6 局域网。
-- **DIY 四大能力（全在 `diy/`）**：
-  1. `flexible-audio-routing`：`HotSwitchCapture` 支持「整机全部声音 / 指定单或多个软件实时混音 / 整机排除指定打扰软件」在播放中零断连无缝热切换，按 `exe` 名匹配防软件升级失效。
-  2. `ultra-low-latency-lan`：新增 `UltraLow` 微缓冲（本地 8ms 预热 / 32ms 上限）+ 解锁 `30ms~3000ms`（10ms 步进，默认 `80ms`）+ 0 秒冷却即改即生效。
-  3. `tcl-soundbar-direct-control`：修复第三方 AirPlay 2 回音壁 gPTP 时钟协商与 Windows 1ms 多媒体时钟（抖动降至 0.001ms）、推流前自动从 `networkStandby` 唤醒 Q95K，并内置局域网 `8080` StreamSDK 全功能硬件直控台（开机/待机、0~100 LED 真音量同步、硬件静音、高低音 Bass/Treble DSP、等响度、机身屏幕亮度）。
-  4. `zh-cn-ui-and-tray`：默认原生简体中文（中/英/西切换）+ 播放栏与系统托盘一键切音源及开关回音壁。
-- **构建环境**：本机 `D:\BuildEnv\cargo\bin` + `D:\BuildEnv\VS2022BuildTools` + `Node v26`；门禁 `node diy/check.mjs`。
+- **定位**：基于 `Pabldi08/AirSend` (v0.3.0) 的 Windows 超低延迟 AirPlay 2 无损无线音频推流与回音壁直控桌面端（`main` 跟官方上游，`diy` 为定制分支，Gitea: `admin/airsend-diy`）。
+- **目标设备环境**：`TCL Q95K-4953` (`192.168.5.109:7000`, `AirPlay;2.7.1` / `AirTunes/366.0`，控制端口 `8080` StreamUnlimited StreamSDK)，近距离无遮挡 Wi-Fi 6 局域网。
+- **核心能力与关键修复**：
+  1. `airplay2-ptp-rtcp-fix`：修复 `vendor/airplay2-rs` 三处致命协议缺陷——① `PT=87` (`0xD7`) 改为标准 RTCP 长度头 `[0x00, 0x06]` + 64-bit BE 无符号纳秒时钟 + `cur_pos_rtp = rtp_ts - latency_samples`（消除秒数左移 32 位导致时间戳偏到 30 天后的无声 bug）；② `PT=84` (`0xD4`) `[0x00, 0x07]` 锚点同步与双端口重传；③ 启用 PTP `SETPEERS` 并移除 `RECORD` 后裸发 `FLUSH(0,0)` 导致回音壁切回冲刷静音态的 bug。
+  2. `ankotti-admin-ui-console`：采用 `@ankotti/admin-ui@9.14.1`（React 19 + T03/T08/T06 模板）重写 `diy/admin-ui/` 无边框（`decorations: false`）桌面控制台，上游 `ui/` 目录零改动保留。
+  3. `flexible-audio-routing`：`HotSwitchCapture` 支持整机全部声音 / 指定多软件混音（如 `QQMusic.exe`）/ 排除打扰软件（如 `WeChat.exe`）播放中零断连热切换。
+  4. `tcl-soundbar-direct-control` & `ultra-low-latency-lan`：`8080` StreamSDK 毫秒级直控（唤醒/待机、0-100 物理音量与防炸音上限、高低音 DSP、LED 屏显亮度）+ 24ms 本地微缓冲与 30~3000ms（默认 80ms、0 秒冷却）超低延迟。
+- **门禁与构建**：`node diy/check.mjs --doc`、`npm --prefix diy/admin-ui run audit`、`npm --prefix diy/admin-ui run build`、`cargo build --release -p conexion-airplay`。

@@ -4,19 +4,30 @@
   "diyBranch": "diy",
   "features": [
     {
+      "id": "airplay2-ptp-rtcp-fix",
+      "title": "AirPlay 2 实时音频流 PT=87 (64-bit 纳秒 gPTP 同步头 0x0006)、PT=84 锚点同步、SETPEERS 与移除 RECORD 后误发 FLUSH 的发声修复",
+      "modules": [
+        "vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs",
+        "vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs",
+        "vendor/airplay2-rs/crates/airplay-client/src/connection.rs"
+      ],
+      "retireWhen": "上游 airplay2-rs 修复 PT=87 64 位纳秒时间戳/RTCP 长度头与 RECORD 后误发 FLUSH 导致 AirTunes 366.0 静音的问题时退役"
+    },
+    {
       "id": "flexible-audio-routing",
       "title": "全自由音源路由与播放中零断连热切换（整机 / 多应用混音 / 排除打扰应用）",
       "modules": [
         "diy/rust/src/settings.rs",
         "diy/rust/src/win_loopback.rs",
         "diy/rust/src/multi_capture.rs",
-        "diy/ui/routing_panel.ts"
+        "diy/admin-ui/src/AudioRoutingPage.tsx",
+        "diy/admin-ui/src/AudioAppsPanel.tsx"
       ],
       "retireWhen": "上游原生支持播放途中不断流热切换多选应用混音、排除黑名单应用及按可执行文件名跨版本匹配时退役"
     },
     {
       "id": "ultra-low-latency-lan",
-      "title": "近距离局域网极速超低延迟引擎（8ms 本地预热 + 30~3000ms 10ms 步进 + 0 秒冷却）",
+      "title": "近距离局域网极速超低延迟引擎（24ms 本地微缓冲 + 30~3000ms 10ms 步进 + 0 秒冷却）",
       "modules": [
         "diy/rust/src/latency.rs",
         "diy/rust/src/hooks.rs"
@@ -24,24 +35,27 @@
       "retireWhen": "上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役"
     },
     {
-      "id": "zh-cn-ui-and-tray",
-      "title": "原生简体中文界面、回音壁友好展示与系统托盘一键切音源",
-      "modules": [
-        "diy/ui/zh_cn.ts",
-        "diy/ui/enhance.ts",
-        "diy/rust/src/tauri_host.rs"
-      ],
-      "retireWhen": "上游内置完整简体中文词典与托盘快捷音源切换菜单时退役"
-    },
-    {
       "id": "tcl-soundbar-direct-control",
-      "title": "TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 真音量、静音、B&O 高低音 DSP、屏幕灯光）与 gPTP 1ms 零抖动时钟修复",
+      "title": "TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 物理音量与防炸音上限、静音、高低音 DSP、前面板亮度）",
       "modules": [
         "diy/rust/src/soundbar_control.rs",
         "diy/rust/src/guard.rs",
-        "diy/ui/soundbar_panel.ts"
+        "diy/admin-ui/src/SoundbarPage.tsx",
+        "diy/admin-ui/src/SoundbarEqSection.tsx"
       ],
       "retireWhen": "上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役"
+    },
+    {
+      "id": "ankotti-admin-ui-console",
+      "title": "基于 @ankotti/admin-ui 9.14.1 的无边框桌面控制台（T03/T08/T06 标准模板、浅深色主题与系统托盘快捷控制）",
+      "modules": [
+        "diy/admin-ui/src/App.tsx",
+        "diy/admin-ui/src/SpeakersPage.tsx",
+        "diy/admin-ui/src/DiagnosticsPage.tsx",
+        "diy/admin-ui/src/WindowControls.tsx",
+        "diy/rust/src/tauri_host.rs"
+      ],
+      "retireWhen": "长期保留作为安科帝生态标准桌面端控制台界面"
     }
   ],
   "hookPoints": [
@@ -71,7 +85,7 @@
       "anchor": "pub fn options(self)",
       "hook": "airsend_diy::hooks::local_buffer_options",
       "feature": "ultra-low-latency-lan",
-      "purpose": "注入 UltraLow 8ms 预热 / 32ms 上限的本地零积压缓冲策略"
+      "purpose": "注入 UltraLow 24ms 预热 / 64ms 上限的本地零积压缓冲策略"
     },
     {
       "file": "crates/airplay-core/src/streaming.rs",
@@ -85,7 +99,7 @@
       "anchor": "fn receiver_timing(",
       "hook": "airsend_diy::hooks::select_timing_protocol",
       "feature": "tcl-soundbar-direct-control",
-      "purpose": "为支持 PTP 的第三方 AirPlay 2 回音壁（如 TCL Q95K）启用原生 gPTP 时钟，修复 NTP 0ms 丢包无声"
+      "purpose": "为支持 PTP 的第三方 AirPlay 2 回音壁（如 TCL Q95K）启用原生 gPTP 时钟"
     },
     {
       "file": "crates/airplay-core/src/streaming.rs",
@@ -147,7 +161,7 @@
       "file": "src-tauri/src/lib.rs",
       "anchor": "fn tray_labels(",
       "hook": "airsend_diy::hooks::tray_labels",
-      "feature": "zh-cn-ui-and-tray",
+      "feature": "ankotti-admin-ui-console",
       "purpose": "为系统托盘提供简体中文标签"
     },
     {
@@ -168,45 +182,17 @@
       "file": "src-tauri/src/lib.rs",
       "anchor": "app.manage(tray_items);",
       "hook": "airsend_diy::tauri_host::install",
-      "feature": "zh-cn-ui-and-tray",
-      "purpose": "激活 DIY 运行时模式并注入托盘快捷切音源菜单"
-    },
-    {
-      "file": "ui/src/i18n.ts",
-      "anchor": "const DICTS:",
-      "hook": "registerDiyLocales",
-      "feature": "zh-cn-ui-and-tray",
-      "purpose": "注入原生简体中文词典并默认优先识别中文系统环境"
-    },
-    {
-      "file": "ui/src/i18n.ts",
-      "anchor": "export function toggleLang()",
-      "hook": "nextDiyLang",
-      "feature": "zh-cn-ui-and-tray",
-      "purpose": "支持中/英/西三语循环切换"
-    },
-    {
-      "file": "ui/src/main.ts",
-      "anchor": "function syncTrayLanguage(",
-      "hook": "lang: string",
-      "feature": "zh-cn-ui-and-tray",
-      "purpose": "放宽托盘语言同步参数类型以兼容 zh"
-    },
-    {
-      "file": "ui/src/main.ts",
-      "anchor": "}, 3000);",
-      "hook": "diy/ui/enhance",
-      "feature": "flexible-audio-routing",
-      "purpose": "挂载自由音源多选/整机热切换面板与低延迟快捷档位"
+      "feature": "ankotti-admin-ui-console",
+      "purpose": "激活 DIY 运行时模式并注入托盘快捷切音源与回音壁直控菜单"
     }
   ],
   "otherChanges": [
     {
       "file": ".gitignore",
-      "feature": "flexible-audio-routing",
-      "what": "忽略本地导出的 /release/ 可执行文件目录",
+      "feature": "ankotti-admin-ui-console",
+      "what": "忽略本地导出的 /release/ 可执行文件目录与 diy/admin-ui/dist 构建产物",
       "why": "防止将本地构建产物提交进 Git 仓库",
-      "restore": "在 .gitignore 末尾保留 /release/"
+      "restore": "在 .gitignore 中保留 /release/ 与 diy/admin-ui/dist"
     },
     {
       "file": "Cargo.lock",
@@ -238,31 +224,45 @@
     },
     {
       "file": "src-tauri/Cargo.toml",
-      "feature": "zh-cn-ui-and-tray",
+      "feature": "ankotti-admin-ui-console",
       "what": "dependencies 末尾增加 airsend-diy = { path = \"../diy/rust\", features = [\"tauri-host\"] }",
       "why": "挂载 diy_dispatch 网关与托盘快捷切音源菜单",
       "restore": "在 [dependencies] 末尾补回该行"
     },
     {
-      "file": "ui/index.html",
-      "feature": "ultra-low-latency-lan",
-      "what": "将 #latency range 的 min 调整为 30、step 调整为 10、value 默认为 80",
-      "why": "允许前端滑块直接调节 30ms~3000ms (10ms 步进) 超低延迟区间",
-      "restore": "恢复 input#latency 的 min=\"30\" step=\"10\" value=\"80\""
+      "file": "src-tauri/tauri.conf.json",
+      "feature": "ankotti-admin-ui-console",
+      "what": "将 frontendDist 与 dev/build 命令指向 ../diy/admin-ui，并开启 decorations: false 无边框窗口",
+      "why": "彻底零改动保留上游 ui/ 目录，同时启用 @ankotti/admin-ui 9.14.1 无边框桌面控制台",
+      "restore": "恢复 build 指向 ../diy/admin-ui 及 windows[0].decorations = false"
     },
     {
-      "file": "ui/tsconfig.json",
-      "feature": "flexible-audio-routing",
-      "what": "include 加入 ../diy/ui 并映射 @tauri-apps/* 路径",
-      "why": "让 diy/ui TypeScript 模块独立于 ui/src 之外并通过严格类型检查",
-      "restore": "保留 paths 与 include 中的 ../diy/ui"
+      "file": "src-tauri/capabilities/default.json",
+      "feature": "ankotti-admin-ui-console",
+      "what": "授权 core:window:allow-minimize / toggle-maximize / hide / start-dragging 等无边框窗口权限",
+      "why": "供前端自定义无边框顶栏拖拽与最小化/最大化/隐藏到托盘按钮调用",
+      "restore": "在 permissions 数组中保留 core:window:allow-* 项"
     },
     {
-      "file": "ui/vite.config.ts",
-      "feature": "flexible-audio-routing",
-      "what": "允许 Vite dev/build 访问上级 ../diy/ui 目录并解析 ui/node_modules",
-      "why": "让 diy/ui 代码完全存放在上游 ui/ 目录之外",
-      "restore": "保留 server.fs.allow 配置"
+      "file": "vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs",
+      "feature": "airplay2-ptp-rtcp-fix",
+      "what": "修复 PT=87 (RTCP 长度 0x0006 + 64-bit BE 纳秒时钟 + cur_pos_rtp)、PT=84 (0x0007 + 锚点延迟) 及双端口重传响应",
+      "why": "原版将 PTP 秒数左移 32 位导致时间戳偏到 30 天后且 RTCP 长度头非法，致使 TCL Q95K 丢弃全部音频包静音",
+      "restore": "保留 prepare_ptp_sync、prepare_sync_anchored 与 handle_retransmit 数据端口重传逻辑"
+    },
+    {
+      "file": "vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs",
+      "feature": "airplay2-ptp-rtcp-fix",
+      "what": "按 render_delay_ns / latency_min 计算延迟采样帧数并锚定当前时钟发送 PT=87 / PT=84 同步包",
+      "why": "与 owntone / shairport-sync 标准对齐，确保 AirTunes/366.0 接收端准确锁定播放时间轴",
+      "restore": "保留 run_streamer 中 latency_samples 计算与 send_ptp_sync / send_sync_anchored 调用"
+    },
+    {
+      "file": "vendor/airplay2-rs/crates/airplay-client/src/connection.rs",
+      "feature": "airplay2-ptp-rtcp-fix",
+      "what": "启用 PTP SETPEERS (/peer-list-changed)、设置 NTP 非零 SSRC，并移除 RECORD 之后误发的无重握手 FLUSH",
+      "why": "AirPlay 2.7.1 在 RECORD 后收到 FLUSH(seq=0,rtptime=0) 会将会话切回暂停冲刷态导致无声",
+      "restore": "保留 setup() 中的 SETPEERS 调用并确保 start_live_with_senders 不在 RECORD 后裸发 FLUSH"
     }
   ],
   "upstreamPins": [

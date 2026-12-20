@@ -1,0 +1,27 @@
+{
+  "name": "airsend-diy-admin-ui",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 1420",
+    "typecheck": "tsc --noEmit",
+    "audit": "admin-ui-audit src",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@ankotti/admin-ui": "9.14.1",
+    "@tauri-apps/api": "^2.2.0",
+    "lucide-react": "^0.475.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "playwright": "1.61.1",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}

@@ -9,6 +9,8 @@ Cargo.lock.bak
 node_modules
 ui/dist
 ui/.vite
+diy/admin-ui/dist
+diy/admin-ui/.vite
 
 # Tauri
 src-tauri/WixTools

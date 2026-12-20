@@ -1,5 +1,4 @@
-import { nextDiyLang, registerDiyLocales } from "../../diy/ui/zh_cn"; // DIY hook
-export type Lang = "es" | "en" | "zh";
+export type Lang = "es" | "en";
 
 type Dict = Record<string, string>;
 
@@ -225,11 +224,11 @@ const EN: Dict = {
   lang_toggle_title: "Change language",
 };
 
-const DICTS: Record<string, Dict> = { es: ES, en: EN };
+const DICTS: Record<Lang, Dict> = { es: ES, en: EN };
 
 const STORAGE_KEY = "airsend.lang";
 
-let current: Lang = registerDiyLocales(DICTS) as Lang; // DIY hook
+let current: Lang = detectInitial();
 
 function detectInitial(): Lang {
   try {
@@ -279,7 +278,7 @@ export function setLang(lang: Lang): void {
 }
 
 export function toggleLang(): void {
-  setLang(nextDiyLang(current)); // DIY hook
+  setLang(current === "es" ? "en" : "es");
 }
 
 // Aplica traducciones a todos los nodos con data-i18n / data-i18n-attr.

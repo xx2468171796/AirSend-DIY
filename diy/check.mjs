@@ -120,11 +120,11 @@ try {
 // 4. Enforce <= 500 lines on all source files under diy/
 function walkDiy(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === "target" || entry.name === "node_modules") continue;
+    if (entry.name === "target" || entry.name === "node_modules" || entry.name === "dist") continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walkDiy(full);
-    } else if (/\.(rs|ts|mjs|js|css)$/.test(entry.name)) {
+    } else if (/\.(rs|ts|tsx|mjs|js|css)$/.test(entry.name)) {
       const lineCount = fs.readFileSync(full, "utf8").split(/\r?\n/).length;
       if (lineCount > MAX_DIY_FILE_LINES) {
         const rel = path.relative(ROOT, full).replaceAll("\\", "/");

@@ -584,74 +584,45 @@ impl RtpSender {
         self.serialize_audio(payload_type, timestamp, payload, marker)
     }
 
-    /// Send sync packet to control port.
+    /// Send anchored NTP sync packet (`PT=84`, 20 bytes) to control port.
     ///
-    /// Owntone's sync packet format (20 bytes):
-    /// - Byte 0: Type (0x90 = start sync, 0x80 = regular sync)
-    /// - Byte 1: 0xd4 (payload type 84 with marker bit)
-    /// - Bytes 2-3: 0x00, 0x07 (fixed values)
-    /// - Bytes 4-7: Current playback position in samples (BE)
-    /// - Bytes 8-15: NTP timestamp (8 bytes BE - seconds + fraction)
-    /// - Bytes 16-19: RTP timestamp (BE)
-    pub fn send_sync(&mut self, rtp_timestamp: u32, ntp_timestamp: u64) -> Result<()> {
-        // Get the destination - control port if set, otherwise data port
-        let dest = self.control_dest.unwrap_or(self.dest);
-
-        // Skip sync packets if destination port is 0 (AirPlay 2 buffered doesn't use sync packets)
-        if dest.port() == 0 {
-            tracing::debug!("Skipping sync packet (no control port for AirPlay 2 buffered)");
+    /// Format (20 bytes, per OwnTone `rtp_common.c` / Shairport-Sync `rtp.c`):
+    /// - Byte 0: `0x90` (first sync after RECORD/FLUSH) or `0x80` (subsequent)
+    /// - Byte 1: `0xd4` (`0x80 | 84`)
+    /// - Bytes 2-3: `0x00, 0x07` (RTCP/RAOP sync subtype header, NOT a sequence counter)
+    /// - Bytes 4-7: `cur_pos_rtp` (`rtp_timestamp - latency_samples`, playing at `ntp_timestamp`)
+    /// - Bytes 8-15: `ntp_timestamp` (current wall-clock NTP time)
+    /// - Bytes 16-19: `rtp_timestamp` (packet arriving now, rendered after latency)
+    pub fn send_sync_anchored(
+        &mut self,
+        cur_pos_rtp: u32,
+        ntp_timestamp: u64,
+        rtp_timestamp: u32,
+    ) -> Result<()> {
+        let Some(packet) = self.prepare_sync_anchored(cur_pos_rtp, ntp_timestamp, rtp_timestamp)? else {
             return Ok(());
-        }
-
-        // Use control socket if available (sends from our declared control port),
-        // otherwise fall back to data socket.
+        };
+        let dest = self.control_dest.unwrap_or(self.dest);
         let socket = self.control_socket.as_ref()
             .or(self.socket.as_ref())
             .ok_or_else(|| Error::Streaming(
                 airplay_core::error::StreamingError::Encoding("Socket not bound".into())
             ))?;
-
-        // Build owntone-style sync packet (20 bytes)
-        let mut packet = [0u8; 20];
-
-        // Byte 0: 0x90 for first sync (extension bit set), 0x80 for subsequent
-        packet[0] = if !self.first_sync_sent {
-            self.first_sync_sent = true;
-            0x90
-        } else {
-            0x80
-        };
-        // Byte 1: 0xd4 = marker bit (0x80) | payload type 84 (0x54)
-        packet[1] = 0xd4;
-        // Bytes 2-3: Sync sequence counter (increment after use)
-        packet[2..4].copy_from_slice(&self.sync_sequence.to_be_bytes());
-        self.sync_sequence = self.sync_sequence.wrapping_add(1);
-        // Bytes 4-7: Current playback position (use rtp_timestamp)
-        packet[4..8].copy_from_slice(&rtp_timestamp.to_be_bytes());
-        // Bytes 8-15: NTP timestamp (8 bytes BE)
-        packet[8..16].copy_from_slice(&ntp_timestamp.to_be_bytes());
-        // Bytes 16-19: RTP timestamp (BE)
-        packet[16..20].copy_from_slice(&rtp_timestamp.to_be_bytes());
-
         socket.send_to(&packet, dest)?;
-        // Diagnostic: log first sync packet in detail
-        if self.sync_sequence <= 2 {
-            let ntp_secs = (ntp_timestamp >> 32) as u32;
-            let ntp_frac = ntp_timestamp as u32;
-            tracing::info!(
-                "DIAG sync #{}: dest={}, rtp_ts={}, ntp_secs={}, ntp_frac={}, first_byte=0x{:02x}, pkt={:02x?}",
-                self.sync_sequence - 1, dest, rtp_timestamp, ntp_secs, ntp_frac,
-                packet[0], &packet[..20]
-            );
-        }
-        tracing::debug!("Sync packet sent to {}: rtp_ts={}, ntp_ts={}", dest, rtp_timestamp, ntp_timestamp);
-
         Ok(())
     }
 
-    /// Prepare a sync packet without sending. Returns the 20-byte packet data,
-    /// or None if the control port is 0 (buffered mode skips sync).
-    pub fn prepare_sync(&mut self, rtp_timestamp: u32, ntp_timestamp: u64) -> Result<Option<Vec<u8>>> {
+    pub fn send_sync(&mut self, rtp_timestamp: u32, ntp_timestamp: u64) -> Result<()> {
+        self.send_sync_anchored(rtp_timestamp, ntp_timestamp, rtp_timestamp)
+    }
+
+    /// Prepare an anchored NTP sync packet (`PT=84`, 20 bytes) without sending.
+    pub fn prepare_sync_anchored(
+        &mut self,
+        cur_pos_rtp: u32,
+        ntp_timestamp: u64,
+        rtp_timestamp: u32,
+    ) -> Result<Option<Vec<u8>>> {
         let dest = self.control_dest.unwrap_or(self.dest);
 
         if dest.port() == 0 {
@@ -668,9 +639,10 @@ impl RtpSender {
             0x80
         };
         packet[1] = 0xd4;
-        packet[2..4].copy_from_slice(&self.sync_sequence.to_be_bytes());
+        packet[2] = 0x00;
+        packet[3] = 0x07;
         self.sync_sequence = self.sync_sequence.wrapping_add(1);
-        packet[4..8].copy_from_slice(&rtp_timestamp.to_be_bytes());
+        packet[4..8].copy_from_slice(&cur_pos_rtp.to_be_bytes());
         packet[8..16].copy_from_slice(&ntp_timestamp.to_be_bytes());
         packet[16..20].copy_from_slice(&rtp_timestamp.to_be_bytes());
 
@@ -678,36 +650,33 @@ impl RtpSender {
             let ntp_secs = (ntp_timestamp >> 32) as u32;
             let ntp_frac = ntp_timestamp as u32;
             tracing::info!(
-                "DIAG sync #{}: dest={}, rtp_ts={}, ntp_secs={}, ntp_frac={}, first_byte=0x{:02x}, pkt={:02x?}",
-                self.sync_sequence - 1, dest, rtp_timestamp, ntp_secs, ntp_frac,
-                packet[0], &packet[..20]
+                "DIAG sync #{}: dest={}, cur_pos={}, rtp_ts={}, ntp_secs={}, ntp_frac={}, first_byte=0x{:02x}",
+                self.sync_sequence - 1, dest, cur_pos_rtp, rtp_timestamp, ntp_secs, ntp_frac, packet[0]
             );
         }
 
         Ok(Some(packet.to_vec()))
     }
 
-    /// Prepare a PTP-mode sync packet (PT=87, 28 bytes) without sending.
+    pub fn prepare_sync(&mut self, rtp_timestamp: u32, ntp_timestamp: u64) -> Result<Option<Vec<u8>>> {
+        self.prepare_sync_anchored(rtp_timestamp, ntp_timestamp, rtp_timestamp)
+    }
+
+    /// Prepare a PTP-mode sync packet (`PT=87` / `0xD7`, 28 bytes) without sending.
     ///
-    /// PTP sync uses a different format than NTP sync (PT=84):
-    /// - 28 bytes instead of 20
-    /// - PTP clock time (device uptime) instead of NTP epoch
-    /// - Includes the PTP master clock ID
-    ///
-    /// Format (28 bytes):
-    /// - Byte 0: 0x90 (first sync, extension bit) or 0x80 (subsequent)
-    /// - Byte 1: 0xD7 (marker | PT=87)
-    /// - Bytes 2-3: sequence number (BE u16)
-    /// - Bytes 4-7: current RTP timestamp (BE u32)
-    /// - Bytes 8-11: PTP seconds (BE u32)
-    /// - Bytes 12-15: PTP fractional seconds (BE u32, fixed-point)
-    /// - Bytes 16-19: next RTP timestamp (BE u32)
-    /// - Bytes 20-27: master clock ID (8 bytes)
+    /// Exact AirPlay 2 wire layout (verified against OwnTone `rtp_common.c` & Shairport-Sync `rtp.c`):
+    /// - Byte 0: `0x90` (first sync, extension bit) or `0x80` (subsequent)
+    /// - Byte 1: `0xD7` (`marker | PT=87`)
+    /// - Bytes 2-3: `0x00, 0x06` (RTCP length = 6 words after 4-byte header = 28 bytes total)
+    /// - Bytes 4-7: `cur_pos_rtp` (BE u32, sample playing right now at `ptp_clock_ns`)
+    /// - Bytes 8-15: `ptp_clock_ns` (BE u64 nanoseconds on master PTP timeline)
+    /// - Bytes 16-19: `rtp_timestamp` (BE u32, sample arriving now, latency = `rtp_timestamp - cur_pos_rtp`)
+    /// - Bytes 20-27: `master_clock_id` (8 bytes)
     pub fn prepare_ptp_sync(
         &mut self,
-        current_rtp_ts: u32,
+        cur_pos_rtp: u32,
         ptp_clock_ns: u64,
-        next_rtp_ts: u32,
+        rtp_timestamp: u32,
         master_clock_id: &[u8; 8],
     ) -> Result<Option<Vec<u8>>> {
         let dest = self.control_dest.unwrap_or(self.dest);
@@ -728,31 +697,27 @@ impl RtpSender {
 
         // 0xD7 = marker (0x80) | PT 87 (0x57)
         packet[1] = 0xD7;
-
-        // Sequence
-        packet[2..4].copy_from_slice(&self.sync_sequence.to_be_bytes());
+        // RTCP length in 32-bit words minus 1: (28 / 4) - 1 = 6
+        packet[2] = 0x00;
+        packet[3] = 0x06;
         self.sync_sequence = self.sync_sequence.wrapping_add(1);
 
-        // Current RTP timestamp
-        packet[4..8].copy_from_slice(&current_rtp_ts.to_be_bytes());
+        // Frame playing right now (`rtp_timestamp - latency_samples`)
+        packet[4..8].copy_from_slice(&cur_pos_rtp.to_be_bytes());
 
-        // PTP time: seconds(32) + fraction(32)
-        let ptp_secs = (ptp_clock_ns / 1_000_000_000) as u32;
-        let ptp_nanos = ptp_clock_ns % 1_000_000_000;
-        let ptp_frac = ((ptp_nanos << 32) / 1_000_000_000) as u32;
-        packet[8..12].copy_from_slice(&ptp_secs.to_be_bytes());
-        packet[12..16].copy_from_slice(&ptp_frac.to_be_bytes());
+        // 64-bit Big-Endian PTP clock time in nanoseconds
+        packet[8..16].copy_from_slice(&ptp_clock_ns.to_be_bytes());
 
-        // Next RTP timestamp
-        packet[16..20].copy_from_slice(&next_rtp_ts.to_be_bytes());
+        // Frame arriving now (to be rendered after `rtp_timestamp - cur_pos_rtp` samples)
+        packet[16..20].copy_from_slice(&rtp_timestamp.to_be_bytes());
 
         // Master clock ID
         packet[20..28].copy_from_slice(master_clock_id);
 
         if self.sync_sequence <= 2 {
             tracing::info!(
-                "DIAG PTP sync #{}: dest={}, rtp_ts={}, ptp_secs={}, ptp_frac={}, clock_id={:02x?}",
-                self.sync_sequence - 1, dest, current_rtp_ts, ptp_secs, ptp_frac, master_clock_id
+                "DIAG PTP sync #{}: dest={}, cur_pos={}, rtp_ts={}, ptp_ns={}, clock_id={:02x?}",
+                self.sync_sequence - 1, dest, cur_pos_rtp, rtp_timestamp, ptp_clock_ns, master_clock_id
             );
         }
 
@@ -852,6 +817,11 @@ impl RtpSender {
 
                 let response = build_retransmit_response(original);
                 socket.send_to(&response, dest)?;
+                // Third-party AirPlay 2 SDK receivers (e.g. StreamSDK / TCL Q95K) expect
+                // retransmitted PT=96 RTP frames directly on the audio data port as well.
+                if let Some(ref data_sock) = self.socket {
+                    let _ = data_sock.send_to(original, self.dest);
+                }
                 retransmitted += 1;
             } else {
                 tracing::debug!("Retransmit: seq {} not in history (empty slot)", seq);
@@ -1543,13 +1513,11 @@ mod tests {
             let mut buf = [0u8; 64];
             listener.recv_from(&mut buf).unwrap();
 
-            // Bytes 8-11: PTP seconds
-            let secs = u32::from_be_bytes([buf[8], buf[9], buf[10], buf[11]]);
-            assert_eq!(secs, 188748, "PTP seconds should be device uptime");
-
-            // Bytes 12-15: PTP fraction (0.5s = 0x80000000)
-            let frac = u32::from_be_bytes([buf[12], buf[13], buf[14], buf[15]]);
-            assert_eq!(frac, 0x80000000, "PTP fraction for 0.5s should be 0x80000000");
+            // Bytes 2-3: RTCP length in 32-bit words minus 1 (6 for 28-byte packet)
+            assert_eq!(&buf[2..4], &[0x00, 0x06]);
+            // Bytes 8-15: 64-bit BE PTP clock time in nanoseconds
+            let got_ns = u64::from_be_bytes(buf[8..16].try_into().unwrap());
+            assert_eq!(got_ns, ptp_ns, "PTP sync bytes 8..16 must encode 64-bit BE nanoseconds");
         }
 
         #[test]

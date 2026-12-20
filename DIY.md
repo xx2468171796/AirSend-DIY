@@ -20,10 +20,11 @@
 
 | 特性 ID | 功能说明 | 实现模块 | 退役条件 (`RetireWhen`) |
 |---|---|---|---|
-| `flexible-audio-routing` | 全自由音源路由与播放中零断连热切换（整机 / 多应用混音 / 排除打扰应用） | `diy/rust/src/settings.rs`, `diy/rust/src/win_loopback.rs`, `diy/rust/src/multi_capture.rs`, `diy/ui/routing_panel.ts` | 上游原生支持播放途中不断流热切换多选应用混音、排除黑名单应用及按可执行文件名跨版本匹配时退役 |
-| `ultra-low-latency-lan` | 近距离局域网极速超低延迟引擎（8ms 本地预热 + 30~3000ms 10ms 步进 + 0 秒冷却） | `diy/rust/src/latency.rs`, `diy/rust/src/hooks.rs` | 上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役 |
-| `zh-cn-ui-and-tray` | 原生简体中文界面、回音壁友好展示与系统托盘一键切音源 | `diy/ui/zh_cn.ts`, `diy/ui/enhance.ts`, `diy/rust/src/tauri_host.rs` | 上游内置完整简体中文词典与托盘快捷音源切换菜单时退役 |
-| `tcl-soundbar-direct-control` | TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 真音量、静音、B&O 高低音 DSP、屏幕灯光）与 gPTP 1ms 零抖动时钟修复 | `diy/rust/src/soundbar_control.rs`, `diy/rust/src/guard.rs`, `diy/ui/soundbar_panel.ts` | 上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役 |
+| `airplay2-ptp-rtcp-fix` | AirPlay 2 实时音频流 PT=87 (64-bit 纳秒 gPTP 同步头 0x0006)、PT=84 锚点同步、SETPEERS 与移除 RECORD 后误发 FLUSH 的发声修复 | `vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs`, `vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs`, `vendor/airplay2-rs/crates/airplay-client/src/connection.rs` | 上游 airplay2-rs 修复 PT=87 64 位纳秒时间戳/RTCP 长度头与 RECORD 后误发 FLUSH 导致 AirTunes 366.0 静音的问题时退役 |
+| `flexible-audio-routing` | 全自由音源路由与播放中零断连热切换（整机 / 多应用混音 / 排除打扰应用） | `diy/rust/src/settings.rs`, `diy/rust/src/win_loopback.rs`, `diy/rust/src/multi_capture.rs`, `diy/admin-ui/src/AudioRoutingPage.tsx`, `diy/admin-ui/src/AudioAppsPanel.tsx` | 上游原生支持播放途中不断流热切换多选应用混音、排除黑名单应用及按可执行文件名跨版本匹配时退役 |
+| `ultra-low-latency-lan` | 近距离局域网极速超低延迟引擎（24ms 本地微缓冲 + 30~3000ms 10ms 步进 + 0 秒冷却） | `diy/rust/src/latency.rs`, `diy/rust/src/hooks.rs` | 上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役 |
+| `tcl-soundbar-direct-control` | TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 物理音量与防炸音上限、静音、高低音 DSP、前面板亮度） | `diy/rust/src/soundbar_control.rs`, `diy/rust/src/guard.rs`, `diy/admin-ui/src/SoundbarPage.tsx`, `diy/admin-ui/src/SoundbarEqSection.tsx` | 上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役 |
+| `ankotti-admin-ui-console` | 基于 @ankotti/admin-ui 9.14.1 的无边框桌面控制台（T03/T08/T06 标准模板、浅深色主题与系统托盘快捷控制） | `diy/admin-ui/src/App.tsx`, `diy/admin-ui/src/SpeakersPage.tsx`, `diy/admin-ui/src/DiagnosticsPage.tsx`, `diy/admin-ui/src/WindowControls.tsx`, `diy/rust/src/tauri_host.rs` | 长期保留作为安科帝生态标准桌面端控制台界面 |
 
 ### 上游单行接入点 (`HOOK_POINTS`)
 
@@ -32,9 +33,9 @@
 | `crates/audio-capture/src/lib.rs` | `pub use queue::` | `capture_channel` | `flexible-audio-routing` | 公开 capture_channel 供 HotSwitchCapture 建立恒定零断连输出队列 |
 | `crates/airplay-core/src/streaming.rs` | `pub fn validate_latency_ms` | `airsend_diy::hooks::validate_latency` | `ultra-low-latency-lan` | 解锁运行时 30ms~3000ms (10ms 步进) 低延迟校验，保持上游离线单测原样通过 |
 | `crates/airplay-core/src/streaming.rs` | `fn latency_frames` | `airsend_diy::hooks::latency_frames` | `ultra-low-latency-lan` | 按超低延迟区间映射 AirPlay min/max 采样帧数 |
-| `crates/airplay-core/src/streaming.rs` | `pub fn options(self)` | `airsend_diy::hooks::local_buffer_options` | `ultra-low-latency-lan` | 注入 UltraLow 8ms 预热 / 32ms 上限的本地零积压缓冲策略 |
+| `crates/airplay-core/src/streaming.rs` | `pub fn options(self)` | `airsend_diy::hooks::local_buffer_options` | `ultra-low-latency-lan` | 注入 UltraLow 24ms 预热 / 64ms 上限的本地零积压缓冲策略 |
 | `crates/airplay-core/src/streaming.rs` | `pub fn input_capacity(self)` | `airsend_diy::hooks::local_input_capacity` | `ultra-low-latency-lan` | 将本地输入帧队列收缩至 4 块 (~32ms) 防积压 |
-| `crates/airplay-core/src/streaming.rs` | `fn receiver_timing(` | `airsend_diy::hooks::select_timing_protocol` | `tcl-soundbar-direct-control` | 为支持 PTP 的第三方 AirPlay 2 回音壁（如 TCL Q95K）启用原生 gPTP 时钟，修复 NTP 0ms 丢包无声 |
+| `crates/airplay-core/src/streaming.rs` | `fn receiver_timing(` | `airsend_diy::hooks::select_timing_protocol` | `tcl-soundbar-direct-control` | 为支持 PTP 的第三方 AirPlay 2 回音壁（如 TCL Q95K）启用原生 gPTP 时钟 |
 | `crates/airplay-core/src/streaming.rs` | `open_live_stream: conectando + pairing` | `airsend_diy::hooks::before_connect_receiver` | `tcl-soundbar-direct-control` | 推流前通过 8080 StreamSDK 接口自动唤醒处于 networkStandby 待机的回音壁并限制安全开机音量 |
 | `crates/airplay-core/src/streaming.rs` | `connection establecida — setup() RTP` | `airsend_diy::hooks::recommended_render_delay_ms` | `tcl-soundbar-direct-control` | 注入匹配回音壁硬件管线保留区的 render_delay_ms |
 | `crates/airsend-engine/src/lib.rs` | `fn latency_cooldown_remaining` | `airsend_diy::hooks::cooldown_override` | `ultra-low-latency-lan` | 移除运行时 10 秒延迟修改冷却锁，支持即改即生效 |
@@ -43,28 +44,26 @@
 | `crates/airsend-engine/src/lib.rs` | `pub fn get_latency(` | `airsend_diy::hooks::resolve_saved_latency` | `ultra-low-latency-lan` | 默认使用 80ms 内网超低延迟档并支持读取 <100ms 的持久化延迟值 |
 | `crates/airsend-engine/src/lib.rs` | `pub fn get_receiver_preferences(` | `airsend_diy::hooks::default_receiver_latency` | `ultra-low-latency-lan` | 新连接回音壁（如 TCL Q95K）首次默认套用 80ms 低延迟而非 3000ms |
 | `crates/airsend-engine/src/preferences.rs` | `pub fn from_stored(` | `airsend_diy::hooks::normalize_stored_latency` | `ultra-low-latency-lan` | 允许读取持久化的 30~90ms 超低延迟设置而不被强制抬升到 100ms |
-| `src-tauri/src/lib.rs` | `fn tray_labels(` | `airsend_diy::hooks::tray_labels` | `zh-cn-ui-and-tray` | 为系统托盘提供简体中文标签 |
+| `src-tauri/src/lib.rs` | `fn tray_labels(` | `airsend_diy::hooks::tray_labels` | `ankotti-admin-ui-console` | 为系统托盘提供简体中文标签 |
 | `src-tauri/src/lib.rs` | `fn open_latest_release(` | `airsend_diy::hooks::dispatch_ipc` | `flexible-audio-routing` | 统一 DIY 前端命令网关 diy_dispatch |
 | `src-tauri/src/lib.rs` | `open_latest_release,` | `diy_dispatch,` | `flexible-audio-routing` | 注册 diy_dispatch 到 Tauri invoke_handler |
-| `src-tauri/src/lib.rs` | `app.manage(tray_items);` | `airsend_diy::tauri_host::install` | `zh-cn-ui-and-tray` | 激活 DIY 运行时模式并注入托盘快捷切音源菜单 |
-| `ui/src/i18n.ts` | `const DICTS:` | `registerDiyLocales` | `zh-cn-ui-and-tray` | 注入原生简体中文词典并默认优先识别中文系统环境 |
-| `ui/src/i18n.ts` | `export function toggleLang()` | `nextDiyLang` | `zh-cn-ui-and-tray` | 支持中/英/西三语循环切换 |
-| `ui/src/main.ts` | `function syncTrayLanguage(` | `lang: string` | `zh-cn-ui-and-tray` | 放宽托盘语言同步参数类型以兼容 zh |
-| `ui/src/main.ts` | `}, 3000);` | `diy/ui/enhance` | `flexible-audio-routing` | 挂载自由音源多选/整机热切换面板与低延迟快捷档位 |
+| `src-tauri/src/lib.rs` | `app.manage(tray_items);` | `airsend_diy::tauri_host::install` | `ankotti-admin-ui-console` | 激活 DIY 运行时模式并注入托盘快捷切音源与回音壁直控菜单 |
 
 ### 其他构建与配置改动 (`OTHER_CHANGES`)
 
 | 上游文件 | 改动内容 | 原因 | 冲突恢复方式 |
 |---|---|---|---|
-| `.gitignore` | 忽略本地导出的 /release/ 可执行文件目录 | 防止将本地构建产物提交进 Git 仓库 | 在 .gitignore 末尾保留 /release/ |
+| `.gitignore` | 忽略本地导出的 /release/ 可执行文件目录与 diy/admin-ui/dist 构建产物 | 防止将本地构建产物提交进 Git 仓库 | 在 .gitignore 中保留 /release/ 与 diy/admin-ui/dist |
 | `Cargo.lock` | 记录工作区成员 airsend-diy 依赖锁条目 | Cargo workspace 新增 diy/rust 后自动写入本地成员包信息 | 合并上游后运行 cargo check 自动重新解析即可 |
 | `Cargo.toml` | 在 workspace.members 中加入 "diy/rust" | 将独立分层包 airsend-diy 纳入 Cargo 工作区统一编译与测试 | 合并上游冲突时保留 members 末尾的 "diy/rust" |
 | `crates/airplay-core/Cargo.toml` | dependencies 末尾增加 airsend-diy = { path = "../../diy/rust" } | 供 streaming.rs 单行延迟策略 Hook 调用 | 在 [dependencies] 末尾补回该行 |
 | `crates/airsend-engine/Cargo.toml` | dependencies 末尾增加 airsend-diy = { path = "../../diy/rust" } | 供 start_capture 与冷却/默认延迟单行 Hook 调用 | 在 [dependencies] 末尾补回该行 |
 | `src-tauri/Cargo.toml` | dependencies 末尾增加 airsend-diy = { path = "../diy/rust", features = ["tauri-host"] } | 挂载 diy_dispatch 网关与托盘快捷切音源菜单 | 在 [dependencies] 末尾补回该行 |
-| `ui/index.html` | 将 #latency range 的 min 调整为 30、step 调整为 10、value 默认为 80 | 允许前端滑块直接调节 30ms~3000ms (10ms 步进) 超低延迟区间 | 恢复 input#latency 的 min="30" step="10" value="80" |
-| `ui/tsconfig.json` | include 加入 ../diy/ui 并映射 @tauri-apps/* 路径 | 让 diy/ui TypeScript 模块独立于 ui/src 之外并通过严格类型检查 | 保留 paths 与 include 中的 ../diy/ui |
-| `ui/vite.config.ts` | 允许 Vite dev/build 访问上级 ../diy/ui 目录并解析 ui/node_modules | 让 diy/ui 代码完全存放在上游 ui/ 目录之外 | 保留 server.fs.allow 配置 |
+| `src-tauri/tauri.conf.json` | 将 frontendDist 与 dev/build 命令指向 ../diy/admin-ui，并开启 decorations: false 无边框窗口 | 彻底零改动保留上游 ui/ 目录，同时启用 @ankotti/admin-ui 9.14.1 无边框桌面控制台 | 恢复 build 指向 ../diy/admin-ui 及 windows[0].decorations = false |
+| `src-tauri/capabilities/default.json` | 授权 core:window:allow-minimize / toggle-maximize / hide / start-dragging 等无边框窗口权限 | 供前端自定义无边框顶栏拖拽与最小化/最大化/隐藏到托盘按钮调用 | 在 permissions 数组中保留 core:window:allow-* 项 |
+| `vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs` | 修复 PT=87 (RTCP 长度 0x0006 + 64-bit BE 纳秒时钟 + cur_pos_rtp)、PT=84 (0x0007 + 锚点延迟) 及双端口重传响应 | 原版将 PTP 秒数左移 32 位导致时间戳偏到 30 天后且 RTCP 长度头非法，致使 TCL Q95K 丢弃全部音频包静音 | 保留 prepare_ptp_sync、prepare_sync_anchored 与 handle_retransmit 数据端口重传逻辑 |
+| `vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs` | 按 render_delay_ns / latency_min 计算延迟采样帧数并锚定当前时钟发送 PT=87 / PT=84 同步包 | 与 owntone / shairport-sync 标准对齐，确保 AirTunes/366.0 接收端准确锁定播放时间轴 | 保留 run_streamer 中 latency_samples 计算与 send_ptp_sync / send_sync_anchored 调用 |
+| `vendor/airplay2-rs/crates/airplay-client/src/connection.rs` | 启用 PTP SETPEERS (/peer-list-changed)、设置 NTP 非零 SSRC，并移除 RECORD 之后误发的无重握手 FLUSH | AirPlay 2.7.1 在 RECORD 后收到 FLUSH(seq=0,rtptime=0) 会将会话切回暂停冲刷态导致无声 | 保留 setup() 中的 SETPEERS 调用并确保 start_live_with_senders 不在 RECORD 后裸发 FLUSH |
 <!-- DIY-CHANGES:END -->
 
 ## 3. 跟进官方上游升级流程

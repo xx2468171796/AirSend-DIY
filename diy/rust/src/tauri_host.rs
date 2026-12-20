@@ -12,14 +12,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some("AirSend-DIY · 超低延迟推流 & 回音壁直控"));
         let show = MenuItemBuilder::with_id("diy_show", "显示 / 隐藏主窗口").build(app)?;
-        let sb_wake = MenuItemBuilder::with_id("diy_sb_wake", "⚡ 回音壁：唤醒开机").build(app)?;
-        let sb_mute = MenuItemBuilder::with_id("diy_sb_mute", "🔇 回音壁：静音 / 取消静音").build(app)?;
-        let sb_standby = MenuItemBuilder::with_id("diy_sb_standby", "🌙 回音壁：待机休眠").build(app)?;
-        let mode_all = MenuItemBuilder::with_id("diy_mode_all", "🖥 音源：整机全部声音").build(app)?;
+        let sb_wake = MenuItemBuilder::with_id("diy_sb_wake", "回音壁：唤醒开机").build(app)?;
+        let sb_mute = MenuItemBuilder::with_id("diy_sb_mute", "回音壁：静音 / 取消静音").build(app)?;
+        let sb_standby = MenuItemBuilder::with_id("diy_sb_standby", "回音壁：待机休眠").build(app)?;
+        let mode_all = MenuItemBuilder::with_id("diy_mode_all", "音源：整机全部声音").build(app)?;
         let mode_apps =
-            MenuItemBuilder::with_id("diy_mode_apps", "🎵 音源：仅已选软件 (QQ 音乐等)").build(app)?;
+            MenuItemBuilder::with_id("diy_mode_apps", "音源：仅已选软件 (QQ 音乐等)").build(app)?;
         let mode_excl =
-            MenuItemBuilder::with_id("diy_mode_excl", "🔇 音源：整机声音 (排除微信等)").build(app)?;
+            MenuItemBuilder::with_id("diy_mode_excl", "音源：整机声音 (排除微信等)").build(app)?;
         let quit = MenuItemBuilder::with_id("diy_quit", "退出 AirSend-DIY").build(app)?;
 
         let menu = MenuBuilder::new(app)

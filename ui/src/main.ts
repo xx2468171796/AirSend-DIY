@@ -296,7 +296,7 @@ let playing = false;
 let synchronizedPlaying = false;
 let windowsAudioAvailable = false;
 let volumeDebounce: number | null = null;
-let confirmedLatencyMs = 80;
+let confirmedLatencyMs = 3000;
 let latencyApplying = false;
 let latencyCooldownUntil = 0;
 let latencyTimer: number | null = null;
@@ -679,7 +679,7 @@ function setupLangToggle() {
   if (btn) btn.addEventListener("click", () => toggleLang());
 }
 
-function syncTrayLanguage(lang: string) { // DIY hook
+function syncTrayLanguage(lang: "es" | "en") {
   void invoke("set_tray_language", { lang }).catch((err) => {
     console.error("Could not update tray language", err);
   });
@@ -926,4 +926,3 @@ window.setInterval(async () => {
   } catch { /* The next poll retries; session errors are reported by the backend. */ }
   finally { polling = false; }
 }, 3000);
-import "../../diy/ui/enhance"; // DIY hook

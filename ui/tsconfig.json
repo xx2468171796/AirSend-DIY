@@ -10,10 +10,7 @@
     "resolveJsonModule": true,
     "noEmit": true,
     "lib": ["ES2021", "DOM"],
-    "types": ["vite/client"],
-    "paths": {
-      "@tauri-apps/*": ["./node_modules/@tauri-apps/*"]
-    }
+    "types": ["vite/client"]
   },
-  "include": ["src", "../diy/ui"]
+  "include": ["src"]
 }

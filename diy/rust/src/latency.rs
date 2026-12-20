@@ -26,25 +26,25 @@ pub fn presets() -> Vec<LatencyPreset> {
     vec![
         LatencyPreset {
             id: "ultra_50",
-            label: "⚡ 极速直连 (50 ms)",
+            label: "极速直连 (50 ms)",
             latency_ms: 50,
             description: "同房间几米无遮挡 Wi-Fi 6 首选，切歌/看视频近乎有线零延迟",
         },
         LatencyPreset {
             id: "music_80",
-            label: "🎵 音乐低延迟 (80 ms · 推荐)",
+            label: "音乐低延迟 (80 ms · 推荐)",
             latency_ms: 80,
             description: "兼顾秒切歌响应与后台高负载抗抖动，比苹果原生 AirPlay 快 25 倍",
         },
         LatencyPreset {
             id: "video_120",
-            label: "🎬 影音均衡 (120 ms)",
+            label: "影音均衡 (120 ms)",
             latency_ms: 120,
             description: "适合边下载大文件边播放音频或看视频",
         },
         LatencyPreset {
             id: "wall_250",
-            label: "🛡 隔墙稳流 (250 ms)",
+            label: "隔墙稳流 (250 ms)",
             latency_ms: 250,
             description: "跨房间或 2.4GHz 拥挤频段抗丢包档",
         },
@@ -76,10 +76,10 @@ pub fn latency_frames(latency_ms: u32) -> Result<(u32, u32), ()> {
 pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
     if ultra_enabled {
         LiveStreamOptions {
-            buffer_ms: 48,
-            startup_ms: 16,
+            buffer_ms: 64,
+            startup_ms: 24,
             refill_ms: 16,
-            resume_ms: 8,
+            resume_ms: 16,
             startup_timeout: Duration::from_millis(300),
             sender_capacity: 2,
             max_age: Some(Duration::from_millis(80)),

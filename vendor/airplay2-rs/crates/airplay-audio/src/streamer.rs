@@ -1267,11 +1267,15 @@ async fn run_streamer(
                     local_wall
                 };
 
-                // Apply render delay: shift NTP timestamp into the future so the
-                // receiver buffers audio longer before rendering, giving more
-                // time for retransmit recovery of lost packets.
-                let render_adjusted = adjusted + guard.render_delay_ns;
-                let ntp = unix_to_ntp(render_adjusted);
+                // Anchor RTP timeline against current PTP/NTP clock time (`adjusted`):
+                // At time `adjusted` (now), the speaker should be rendering `cur_pos_rtp = rtp_ts - latency_samples`,
+                // so the packet with timestamp `rtp_ts` arriving now plays after `latency_samples` (`render_delay_ns`).
+                let latency_samples = if guard.render_delay_ns > 0 {
+                    ((guard.render_delay_ns as u128 * sample_rate as u128) / 1_000_000_000) as u32
+                } else {
+                    guard.config.latency_min.max(sample_rate / 10)
+                };
+                let ntp_now = unix_to_ntp(adjusted);
 
                 if guard.live_options.max_age.is_some() && guard.metrics.packets_sent.load(Ordering::Relaxed) == 0
                     && guard.metrics.force_sync.load(Ordering::Acquire) {
@@ -1319,11 +1323,11 @@ async fn run_streamer(
                         // Sender thread path: prepare sync from first sender (shared),
                         // then prepare audio from ALL senders (per-device encryption).
                         let sync_data = if need_sync {
+                            let cur_pos_rtp = rtp_ts.wrapping_sub(latency_samples);
                             if use_ptp_sync {
-                                let next_rtp_ts = rtp_ts.wrapping_add(sample_rate / 44100 * 352);
-                                guard.rtp_senders[0].prepare_ptp_sync(rtp_ts, render_adjusted, next_rtp_ts, &ptp_clock_id)?
+                                guard.rtp_senders[0].prepare_ptp_sync(cur_pos_rtp, adjusted, rtp_ts, &ptp_clock_id)?
                             } else {
-                                guard.rtp_senders[0].prepare_sync(rtp_ts, ntp)?
+                                guard.rtp_senders[0].prepare_sync_anchored(cur_pos_rtp, ntp_now, rtp_ts)?
                             }
                         } else {
                             None
@@ -1376,11 +1380,11 @@ async fn run_streamer(
                         // Fallback: direct send (no sender thread)
                         // Send sync from first sender, audio from all senders
                         if need_sync {
+                            let cur_pos_rtp = rtp_ts.wrapping_sub(latency_samples);
                             if use_ptp_sync {
-                                let next_rtp_ts = rtp_ts.wrapping_add(sample_rate / 44100 * 352);
-                                guard.rtp_senders[0].send_ptp_sync(rtp_ts, render_adjusted, next_rtp_ts, &ptp_clock_id)?;
+                                guard.rtp_senders[0].send_ptp_sync(cur_pos_rtp, adjusted, rtp_ts, &ptp_clock_id)?;
                             } else {
-                                guard.rtp_senders[0].send_sync(rtp_ts, ntp)?;
+                                guard.rtp_senders[0].send_sync_anchored(cur_pos_rtp, ntp_now, rtp_ts)?;
                             }
                         }
 

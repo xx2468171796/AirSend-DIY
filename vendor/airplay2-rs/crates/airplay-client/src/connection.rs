@@ -896,19 +896,23 @@ impl Connection {
             Err(_) => warn!("RECORD timeout (continuing anyway)"),
         }
 
-        // SETPEERS disabled — not needed for current receiver targets
-        // let local_addr_str = self.rtsp.local_addr()
-        //     .map(|sa| sa.ip().to_string())
-        //     .unwrap_or_else(|| "0.0.0.0".to_string());
-        // let device_addr_str = addr.to_string();
-        // {
-        //     let peer_addresses = vec![device_addr_str, local_addr_str];
-        //     tracing::debug!("Sending SETPEERS with addresses: {:?}", peer_addresses);
-        //     match self.send_setpeers(&peer_addresses).await {
-        //         Ok(()) => tracing::info!("SETPEERS sent"),
-        //         Err(e) => warn!("SETPEERS failed (continuing anyway): {}", e),
-        //     }
-        // }
+        // Send SETPEERS on PTP sessions so third-party AirPlay 2 SDK receivers (e.g. TCL Q95K)
+        // register the peer timing list cleanly.
+        if self.stream_config.timing_protocol == TimingProtocol::Ptp {
+            let local_addr_str = self.rtsp.local_addr()
+                .map(|sa| sa.ip().to_string())
+                .unwrap_or_else(|| "0.0.0.0".to_string());
+            let peer_addresses = vec![addr.to_string(), local_addr_str];
+            if let Ok(setpeers_body) = self.session.build_setpeers(&peer_addresses) {
+                let req = RtspRequest::new(airplay_rtsp::RtspMethod::SetPeers, self.session.request_uri())
+                    .header("Content-Type", "/peer-list-changed")
+                    .body(setpeers_body);
+                match self.rtsp.send(req).await {
+                    Ok(r) => tracing::info!("SETPEERS sent (status={})", r.status_code),
+                    Err(e) => warn!("SETPEERS failed (continuing anyway): {}", e),
+                }
+            }
+        }
 
         // Timing sync - after stream is set up
         match self.stream_config.timing_protocol {
@@ -1105,17 +1109,11 @@ impl Connection {
             streamer.set_eq_params(config, params).await;
         }
 
-        // FLUSH before streaming — tells receiver to clear buffers and expect audio
-        // starting at the given seq/rtptime.
-        let flush_req = RtspRequest::flush_with_info(
-            self.session.request_uri(),
-            0,  // Initial sequence number (RtpSender starts at 0)
-            0,  // Initial RTP timestamp
-        );
-        if let Err(e) = self.rtsp.send(flush_req).await {
-            tracing::warn!("FLUSH failed (continuing anyway): {}", e);
-        } else {
-            tracing::info!("FLUSH sent before streaming");
+        // NOTE: Do NOT send FLUSH right after setup()'s RECORD without re-arming RECORD!
+        // On Apple AirPlay Audio SDK 2.7.1 (AirTunes/366.0, StreamSDK / TCL Q95K), FLUSH
+        // transitions the stream from RECORDING to PAUSED/FLUSHED and mutes playback.
+        if self.session.state() == SessionState::Paused {
+            let _ = self.rtsp.send(RtspRequest::record_with_info(self.session.request_uri(), 0, 0)).await;
         }
 
         streamer.start(decoder).await?;
@@ -1284,16 +1282,10 @@ impl Connection {
             streamer.set_eq_params(config, params).await;
         }
 
-        // FLUSH before streaming
-        let flush_req = RtspRequest::flush_with_info(
-            self.session.request_uri(),
-            0,
-            0,
-        );
-        if let Err(e) = self.rtsp.send(flush_req).await {
-            tracing::warn!("FLUSH failed (continuing anyway): {}", e);
-        } else {
-            tracing::info!("FLUSH sent before live streaming");
+        // Do NOT send post-RECORD FLUSH here: setup() just issued RECORD(seq=0, rtptime=0),
+        // and AirPlay 2.7.1 SDK receivers treat FLUSH as pause until the next RECORD.
+        if self.session.state() == SessionState::Paused {
+            let _ = self.rtsp.send(RtspRequest::record_with_info(self.session.request_uri(), 0, 0)).await;
         }
 
         // Start live streaming
@@ -1899,7 +1891,13 @@ impl Connection {
         let dest = SocketAddr::new(*dest_addr, ports.data_port);
         let control_dest = SocketAddr::new(*dest_addr, ports.control_port);
 
-        let mut sender = RtpSender::new(dest, 0); // SSRC=0 per AirPlay spec
+        // Per AirPlay 2 / OwnTone rtp_common.c: SSRC is 0 for PTP sessions and non-zero for NTP.
+        let ssrc = if self.stream_config.timing_protocol == TimingProtocol::Ptp {
+            0
+        } else {
+            0x4153_4459
+        };
+        let mut sender = RtpSender::new(dest, ssrc);
         sender.set_control_dest(control_dest);
         sender.bind(0)?;
 
