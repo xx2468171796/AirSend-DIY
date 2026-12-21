@@ -143,7 +143,7 @@ pub fn nsdk_set_value(ip: IpAddr, node_path: &str, role: &str, value: Value) -> 
 
 /// Ensures the soundbar is woken from `networkStandby` before AirPlay streaming starts,
 /// preserving a safe comfortable volume so power-on never blasts at 70%.
-pub fn ensure_awake_for_streaming(ip: IpAddr, requested_airplay_vol: Option<f32>) {
+pub fn ensure_awake_for_streaming(ip: IpAddr, _requested_airplay_vol: Option<f32>) {
     let Ok(power_val) = nsdk_get_value(ip, "powermanager:target") else {
         return;
     };
@@ -159,11 +159,7 @@ pub fn ensure_awake_for_streaming(ip: IpAddr, requested_airplay_vol: Option<f32>
         .ok()
         .and_then(|v| v.get("i32_").and_then(Value::as_i64))
         .map(|v| v as i32);
-    let safe_vol = requested_airplay_vol
-        .map(|v| (v.clamp(0.05, 0.50) * 100.0).round() as i32)
-        .or(prev_vol)
-        .unwrap_or(25)
-        .clamp(8, 45);
+    let safe_vol = prev_vol.unwrap_or(28).clamp(10, 50);
 
     tracing::info!(%ip, previous_state = target, safe_vol, "Waking StreamSDK soundbar from standby");
     let _ = nsdk_set_value(ip, "powermanager:goOnline", "activate", json!(true));

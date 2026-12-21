@@ -1,0 +1,59 @@
+.airsend-frame {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--aui-surface);
+  color: var(--aui-text);
+}
+
+.airsend-topbar {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px 0 16px;
+  background: var(--aui-surface);
+  border-bottom: 1px solid var(--aui-line);
+  user-select: none;
+}
+
+.airsend-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.airsend-logo {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--aui-soft);
+  color: var(--aui-primary);
+  flex-shrink: 0;
+}
+
+.airsend-logo > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.airsend-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.airsend-main {
+  flex: 1;
+  min-width: 0;
+}

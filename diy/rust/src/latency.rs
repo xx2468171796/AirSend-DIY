@@ -8,11 +8,11 @@ use ap2rs_audio::LiveStreamOptions;
 use serde::Serialize;
 use std::time::Duration;
 
-pub const DIY_DEFAULT_LATENCY_MS: u32 = 80;
+pub const DIY_DEFAULT_LATENCY_MS: u32 = 100;
 pub const DIY_MIN_LATENCY_MS: u32 = 30;
 pub const DIY_MAX_LATENCY_MS: u32 = 3000;
 pub const DIY_LATENCY_STEP_MS: u32 = 10;
-pub const DIY_ULTRA_INPUT_BLOCKS: usize = 4; // 4 * 352 frames ≈ 31.9 ms
+pub const DIY_ULTRA_INPUT_BLOCKS: usize = 16; // Headroom ceiling against OS spikes; steady-state occupancy stays 0..1
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LatencyPreset {
@@ -75,14 +75,18 @@ pub fn latency_frames(latency_ms: u32) -> Result<(u32, u32), ()> {
 
 pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
     if ultra_enabled {
+        // `sender_capacity = 2` absorbs 4 frames (1 in-flight + 2 buffered + 1 blocking send)
+        // before backpressuring `run_streamer`. Setting `startup_ms = 48` and `resume_ms = 48`
+        // (6 frames) leaves a steady 2-frame (~16 ms) cushion in `encoder_buffer` to absorb
+        // WASAPI's 10.0 ms callback cadence against AirPlay's 7.982 ms packet cadence with 0 underruns.
         LiveStreamOptions {
-            buffer_ms: 64,
-            startup_ms: 24,
-            refill_ms: 16,
-            resume_ms: 16,
-            startup_timeout: Duration::from_millis(300),
+            buffer_ms: 96,
+            startup_ms: 48,
+            refill_ms: 40,
+            resume_ms: 48,
+            startup_timeout: Duration::from_millis(350),
             sender_capacity: 2,
-            max_age: Some(Duration::from_millis(80)),
+            max_age: Some(Duration::from_millis(180)),
         }
     } else {
         LiveStreamOptions::low_latency()

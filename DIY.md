@@ -21,10 +21,10 @@
 | 特性 ID | 功能说明 | 实现模块 | 退役条件 (`RetireWhen`) |
 |---|---|---|---|
 | `airplay2-ptp-rtcp-fix` | AirPlay 2 实时音频流 PT=87 (64-bit 纳秒 gPTP 同步头 0x0006)、PT=84 锚点同步、SETPEERS 与移除 RECORD 后误发 FLUSH 的发声修复 | `vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs`, `vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs`, `vendor/airplay2-rs/crates/airplay-client/src/connection.rs` | 上游 airplay2-rs 修复 PT=87 64 位纳秒时间戳/RTCP 长度头与 RECORD 后误发 FLUSH 导致 AirTunes 366.0 静音的问题时退役 |
-| `flexible-audio-routing` | 全自由音源路由与播放中零断连热切换（整机 / 多应用混音 / 排除打扰应用） | `diy/rust/src/settings.rs`, `diy/rust/src/win_loopback.rs`, `diy/rust/src/multi_capture.rs`, `diy/admin-ui/src/AudioRoutingPage.tsx`, `diy/admin-ui/src/AudioAppsPanel.tsx` | 上游原生支持播放途中不断流热切换多选应用混音、排除黑名单应用及按可执行文件名跨版本匹配时退役 |
+| `flexible-audio-routing` | 全自由音源路由与播放中零断连热切换（整机 / 多应用混音 / 排除打扰应用） | `diy/rust/src/settings.rs`, `diy/rust/src/win_loopback.rs`, `diy/rust/src/multi_capture.rs`, `diy/admin-ui/src/App.tsx` | 上游原生支持播放途中不断流热切换多选应用混音、排除黑名单应用及按可执行文件名跨版本匹配时退役 |
 | `ultra-low-latency-lan` | 近距离局域网极速超低延迟引擎（24ms 本地微缓冲 + 30~3000ms 10ms 步进 + 0 秒冷却） | `diy/rust/src/latency.rs`, `diy/rust/src/hooks.rs` | 上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役 |
-| `tcl-soundbar-direct-control` | TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 物理音量与防炸音上限、静音、高低音 DSP、前面板亮度） | `diy/rust/src/soundbar_control.rs`, `diy/rust/src/guard.rs`, `diy/admin-ui/src/SoundbarPage.tsx`, `diy/admin-ui/src/SoundbarEqSection.tsx` | 上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役 |
-| `ankotti-admin-ui-console` | 基于 @ankotti/admin-ui 9.14.1 的无边框桌面控制台（T03/T08/T06 标准模板、浅深色主题与系统托盘快捷控制） | `diy/admin-ui/src/App.tsx`, `diy/admin-ui/src/SpeakersPage.tsx`, `diy/admin-ui/src/DiagnosticsPage.tsx`, `diy/admin-ui/src/WindowControls.tsx`, `diy/rust/src/tauri_host.rs` | 长期保留作为安科帝生态标准桌面端控制台界面 |
+| `tcl-soundbar-direct-control` | TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 物理音量与防炸音上限、静音、高低音 DSP、前面板亮度） | `diy/rust/src/soundbar_control.rs`, `diy/rust/src/guard.rs`, `diy/admin-ui/src/SoundbarRemoteCard.tsx` | 上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役 |
+| `ankotti-admin-ui-console` | 基于 @ankotti/admin-ui 9.14.1 的无边框桌面控制台（T03/T08/T06 标准模板、浅深色主题与系统托盘快捷控制） | `diy/admin-ui/src/App.tsx`, `diy/admin-ui/src/SoundbarRemoteCard.tsx`, `diy/admin-ui/src/WindowControls.tsx`, `diy/rust/src/tauri_host.rs` | 长期保留作为安科帝生态标准桌面端控制台界面 |
 
 ### 上游单行接入点 (`HOOK_POINTS`)
 

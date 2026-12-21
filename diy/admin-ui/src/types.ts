@@ -52,41 +52,30 @@ export interface ReceiverPreferences {
   reconnect: boolean;
 }
 
-export interface ReceiverVolume {
-  ip: string;
-  port: number;
-  volume: number;
-  readable: boolean;
-}
-
-export interface SessionStatus {
-  generation: number;
-  mute_status: string;
-  group_mode?: boolean;
-}
-
 export type RoutingMode = "system_all" | "selected_apps" | "exclude_apps";
 
+/** Matches Rust `settings::AppTarget` (`diy/rust/src/settings.rs`) */
 export interface AppTarget {
   exe_name: string;
-  label?: string | null;
+  display_name: string;
+  last_path?: string | null;
 }
 
+/** Matches Rust `win_scanner::RunningAudioApp` (`diy/rust/src/win_scanner.rs`) */
 export interface RunningAudioApp {
-  pid: number;
   exe_name: string;
   display_name: string;
-  exe_path: string;
-  window_title: string;
-  active_audio: boolean;
+  path: string;
+  is_playing: boolean;
 }
 
+/** Matches Rust `settings::DiyRoutingConfig` (`diy/rust/src/settings.rs`) */
 export interface DiyRoutingConfig {
-  version: number;
   mode: RoutingMode;
   selected_apps: AppTarget[];
   excluded_apps: AppTarget[];
   ultra_low_local_buffer: boolean;
+  system_device_id: string | null;
 }
 
 export interface LatencyPreset {
@@ -138,16 +127,6 @@ export type SoundbarCommandPayload =
   | { cmd: "set_max_volume"; max_volume: number; ip?: string }
   | { cmd: "media_transport"; action: string; ip?: string };
 
-export interface ActivityEntry {
-  id: string;
-  at: number;
-  actor: string;
-  summary: string;
-  target: string;
-  result: "ok" | "warning" | "failed";
-  detail?: string;
-}
-
 function isRaop(device: Device): boolean {
   return device.id.toLowerCase().includes("._raop._tcp.");
 }
@@ -173,7 +152,6 @@ export function deviceGroupKey(device: Device): string {
 export function routesFor(
   discovered: ReadonlyMap<string, Device>,
   device: Device,
-  preferred: Device | null = null,
 ): Device[] {
   const routes = [...discovered.values()].filter((c) => deviceGroupKey(c) === device.id);
   if (routes.length === 0) return [device];
@@ -184,16 +162,10 @@ export function routesFor(
     const preference = device.supports_airplay2 || device.kind === "homepod" ? isAirPlay : isRaop;
     return Number(preference(b)) - Number(preference(a));
   });
-  if (preferred && routes.some((d) => d.id === preferred.id && d.available !== false)) {
-    routes.sort((a, b) => Number(b.id === preferred.id) - Number(a.id === preferred.id));
-  }
   return routes;
 }
 
-export function groupDevices(
-  discovered: ReadonlyMap<string, Device>,
-  stereo = false,
-): Map<string, Device> {
+export function groupDevices(discovered: ReadonlyMap<string, Device>): Map<string, Device> {
   const groups = new Map<string, Device[]>();
   for (const device of discovered.values()) {
     const key = deviceGroupKey(device);
@@ -221,36 +193,6 @@ export function groupDevices(
       supports_airplay2: supportsAp2,
       available: list.some((d) => d.available !== false),
     });
-  }
-  if (stereo) {
-    const pairs = new Map<string, Device[]>();
-    for (const device of known.values()) {
-      if (device.kind !== "homepod" || !device.tight_sync_id) continue;
-      const members = pairs.get(device.tight_sync_id) ?? [];
-      members.push(device);
-      pairs.set(device.tight_sync_id, members);
-    }
-    for (const [id, members] of pairs) {
-      const lead = members[0];
-      if (!lead) continue;
-      members.sort(
-        (a, b) =>
-          Number(Boolean(b.is_group_leader)) - Number(Boolean(a.is_group_leader)) ||
-          a.id.localeCompare(b.id),
-      );
-      const memberIds = members
-        .map((d) => routesFor(discovered, d)[0]?.id)
-        .filter((v): v is string => Boolean(v));
-      for (const member of members) known.delete(member.id);
-      known.set(`stereo:${id}`, {
-        ...lead,
-        id: `stereo:${id}`,
-        name: members.find((d) => d.group_name)?.group_name ?? members.map((d) => d.name).join(" + "),
-        member_ids: memberIds,
-        member_names: members.map((d) => d.name),
-        pair_complete: members.length === 2 && members.every((d) => d.available !== false),
-      });
-    }
   }
   return known;
 }

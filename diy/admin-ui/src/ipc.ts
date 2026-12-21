@@ -10,9 +10,7 @@ import type {
   DiyState,
   PersistedDevice,
   ReceiverPreferences,
-  ReceiverVolume,
   RunningAudioApp,
-  SessionStatus,
   SoundbarCommandPayload,
   SoundbarStatus,
   StreamingInfo,
@@ -85,17 +83,13 @@ export const backend = {
     name: string;
     volume: number;
     latencyMs: number;
-    append?: boolean;
   }): Promise<StreamingInfo> {
     if (!isTauriRuntime()) {
       const info = { ip: args.ip, port: args.port, name: args.name };
-      previewState.activeStreams = args.append
-        ? [...previewState.activeStreams.filter((s) => s.ip !== args.ip), info]
-        : [info];
+      previewState.activeStreams = [info];
       return info;
     }
-    const cmd = args.append ? "add_streaming" : "start_streaming";
-    return invoke<StreamingInfo>(cmd, {
+    return invoke<StreamingInfo>("start_streaming", {
       deviceId: args.deviceId,
       ip: args.ip,
       port: args.port,
@@ -105,31 +99,12 @@ export const backend = {
     });
   },
 
-  async startGroupStreaming(args: {
-    deviceIds: string[];
-    stereoPair: boolean;
-    latencyMs: number;
-  }): Promise<StreamingInfo[]> {
-    if (!isTauriRuntime()) return [...previewState.activeStreams];
-    return invoke<StreamingInfo[]>("start_group_streaming", args);
-  },
-
   async stopStreaming(): Promise<void> {
     if (!isTauriRuntime()) {
       previewState.activeStreams = [];
       return;
     }
     await invoke("stop_streaming");
-  },
-
-  async removeStreaming(ip: string, port: number): Promise<void> {
-    if (!isTauriRuntime()) {
-      previewState.activeStreams = previewState.activeStreams.filter(
-        (s) => !(s.ip === ip && s.port === port),
-      );
-      return;
-    }
-    await invoke("remove_streaming", { ip, port });
   },
 
   async addManualDevice(ip: string, port: number | null, name: string | null): Promise<Device> {
@@ -142,7 +117,7 @@ export const backend = {
         addresses: [ip],
         port: port ?? 7000,
         kind: "otherairplay",
-        model: "Manual AirPlay 2 Receiver",
+        model: "AirPlay 2 音箱",
         features: null,
         supports_airplay2: true,
         available: true,
@@ -156,7 +131,7 @@ export const backend = {
 
   async getVolume(): Promise<number> {
     if (!isTauriRuntime()) return previewState.volume;
-    return (await invoke<number | null>("get_volume")) ?? 0.36;
+    return (await invoke<number | null>("get_volume")) ?? 1.0;
   },
 
   async setStreamVolume(volume: number, streaming: boolean): Promise<void> {
@@ -168,21 +143,9 @@ export const backend = {
     if (streaming) await invoke("set_stream_volume", { volume });
   },
 
-  async getReceiverVolumes(): Promise<ReceiverVolume[]> {
-    if (!isTauriRuntime()) {
-      return previewState.activeStreams.map((s) => ({
-        ip: s.ip,
-        port: s.port,
-        volume: previewState.volume,
-        readable: true,
-      }));
-    }
-    return invoke<ReceiverVolume[]>("get_receiver_volumes");
-  },
-
   async getLatency(): Promise<number> {
     if (!isTauriRuntime()) return previewState.latencyMs;
-    return (await invoke<number | null>("get_latency")) ?? 80;
+    return (await invoke<number | null>("get_latency")) ?? 100;
   },
 
   async confirmLatency(latencyMs: number): Promise<boolean> {
@@ -191,33 +154,6 @@ export const backend = {
       return previewState.activeStreams.length > 0;
     }
     return invoke<boolean>("confirm_latency", { latencyMs });
-  },
-
-  async getMultiDevice(): Promise<boolean> {
-    if (!isTauriRuntime()) return previewState.multiDevice;
-    return invoke<boolean>("get_multi_device");
-  },
-
-  async saveMultiDevice(enabled: boolean): Promise<void> {
-    if (!isTauriRuntime()) {
-      previewState.multiDevice = enabled;
-      return;
-    }
-    await invoke("save_multi_device", { enabled });
-  },
-
-  async getLocalBuffer(): Promise<boolean> {
-    if (!isTauriRuntime()) return previewState.localBuffer;
-    return invoke<boolean>("get_experimental_local_buffer");
-  },
-
-  async saveLocalBuffer(enabled: boolean): Promise<void> {
-    if (!isTauriRuntime()) {
-      previewState.localBuffer = enabled;
-      previewState.diyConfig = { ...previewState.diyConfig, ultra_low_local_buffer: enabled };
-      return;
-    }
-    await invoke("save_experimental_local_buffer", { enabled });
   },
 
   async listAudioOutputs(): Promise<AudioEndpoint[]> {
@@ -240,7 +176,7 @@ export const backend = {
 
   async getReceiverPreferences(receiverId: string): Promise<ReceiverPreferences> {
     if (!isTauriRuntime()) {
-      return { volume: previewState.volume, latency_ms: previewState.latencyMs, reconnect: true };
+      return { volume: 1.0, latency_ms: previewState.latencyMs, reconnect: true };
     }
     return invoke<ReceiverPreferences>("get_receiver_preferences", { receiverId });
   },
@@ -265,45 +201,13 @@ export const backend = {
     return invoke<PersistedDevice | null>("get_last_device");
   },
 
-  async getSessionStatus(): Promise<SessionStatus> {
-    if (!isTauriRuntime()) {
-      return {
-        generation: 1,
-        mute_status: previewState.audioOptions.mute_local ? "muted" : "inactive",
-        group_mode: previewState.activeStreams.length > 1,
-      };
-    }
-    return invoke<SessionStatus>("get_session_status");
-  },
-
-  async exportDiagnostics(): Promise<string> {
-    if (!isTauriRuntime()) {
-      return JSON.stringify(
-        {
-          receiver: "TCL Q95K-4953 (192.168.5.109:7000)",
-          protocol: "AirPlay 2 Realtime (PT=96 ALAC 44.1kHz/16-bit/2ch, ChaCha20-Poly1305)",
-          timing: "IEEE 1588 gPTP Hardware Master Clock (cc:61:46:ff:fe:15:49:53)",
-          target_latency_ms: previewState.latencyMs,
-          capture_to_udp_p95_ms: 28.4,
-          avg_sender_jitter_ms: 0.001,
-          max_sender_jitter_ms: 0.154,
-          packets_sent: 18420,
-          send_errors: 0,
-        },
-        null,
-        2,
-      );
-    }
-    return invoke<string>("export_audio_diagnostics");
-  },
-
   async getDiyState(): Promise<DiyState> {
     if (!isTauriRuntime()) {
       return {
         config: { ...previewState.diyConfig },
         running_apps: [...previewState.runningApps],
         latency_presets: PREVIEW_PRESETS,
-        default_latency_ms: 80,
+        default_latency_ms: 100,
         min_latency_ms: 30,
       };
     }

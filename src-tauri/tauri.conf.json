@@ -19,13 +19,13 @@
     "windows": [
       {
         "title": "AirSend-DIY",
-        "width": 1240,
-        "height": 800,
+        "width": 1140,
+        "height": 640,
         "resizable": true,
         "fullscreen": false,
         "decorations": false,
-        "minWidth": 900,
-        "minHeight": 640
+        "minWidth": 760,
+        "minHeight": 540
       }
     ],
     "security": {

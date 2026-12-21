@@ -323,7 +323,7 @@ fn open_latest_release(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command] fn diy_dispatch(action: String, payload: Option<serde_json::Value>) -> Result<serde_json::Value, String> { airsend_diy::hooks::dispatch_ipc(&action, payload) } // DIY hook
+#[tauri::command] async fn diy_dispatch(action: String, payload: Option<serde_json::Value>) -> Result<serde_json::Value, String> { tauri::async_runtime::spawn_blocking(move || airsend_diy::hooks::dispatch_ipc(&action, payload)).await.map_err(|e| e.to_string())? } // DIY hook
 
 struct TrayItems {
     show: MenuItem<tauri::Wry>,

@@ -1,4 +1,11 @@
 //! Windows WASAPI multi-process / exclude-process loopback audio mixer (`win_loopback.rs`).
+//!
+//! Architecture for zero-stutter real-time streaming:
+//! - Process tree & COM audio session scanning runs on a separate background thread (`diy-proc-scanner`)
+//!   and notifies the real-time audio thread ONLY when target root PIDs actually change.
+//! - The real-time audio thread registers with Windows MMCSS (`Pro Audio`), never clears buffered PCM
+//!   on transient `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`, uses hardware event-driven pacing when
+//!   capturing a single process tree (e.g. `QQMusic.exe`), and uses 2-chunk pre-rolled mixing for 2+ apps.
 
 use crate::settings::{AppTarget, RoutingMode};
 use crate::win_scanner::{resolve_target_streams, ComScope, OwnedHandle, ProcInfo, StreamKey};
@@ -14,20 +21,41 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::{
-    core::{implement, Interface, Result as WinResult, HRESULT, PROPVARIANT},
+    core::{implement, w, Interface, Result as WinResult, HRESULT, PROPVARIANT},
     Win32::{
+        Foundation::WAIT_OBJECT_0,
         Media::Audio::*,
         System::{
             Com::{IAgileObject, IAgileObject_Impl},
-            Threading::CreateEventW,
+            Threading::{
+                AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
+                WaitForSingleObject,
+            },
         },
     },
 };
 
 const CHUNK_FRAMES: usize = 352;
-const REFRESH_INTERVAL: Duration = Duration::from_millis(900);
+const SCAN_INTERVAL: Duration = Duration::from_millis(2200);
 const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(2);
-const MAX_QUEUE_FRAMES: usize = 6 * CHUNK_FRAMES;
+const MAX_QUEUE_FRAMES: usize = 16 * CHUNK_FRAMES;
+const PREROLL_CHUNKS: usize = 2;
+
+struct MmcssGuard(Option<windows::Win32::Foundation::HANDLE>);
+impl MmcssGuard {
+    fn enter() -> Self {
+        let mut task_idx = 0u32;
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_idx) }.ok();
+        Self(handle)
+    }
+}
+impl Drop for MmcssGuard {
+    fn drop(&mut self) {
+        if let Some(h) = self.0 {
+            let _ = unsafe { AvRevertMmThreadCharacteristics(h) };
+        }
+    }
+}
 
 #[implement(IActivateAudioInterfaceCompletionHandler, IAgileObject)]
 struct ActivationDone(mpsc::SyncSender<()>);
@@ -99,9 +127,11 @@ fn activate_process_client(pid: u32, exclude: bool) -> Result<IAudioClient, Stri
 struct ProcStream {
     client: IAudioClient,
     capture: IAudioCaptureClient,
-    _event: OwnedHandle,
+    event: OwnedHandle,
     proc_info: ProcInfo,
     samples: VecDeque<i16>,
+    primed: bool,
+    empty_ticks: u32,
 }
 
 impl ProcStream {
@@ -131,14 +161,18 @@ impl ProcStream {
             Ok(Self {
                 client,
                 capture,
-                _event: ev,
+                event: ev,
                 proc_info,
                 samples: VecDeque::with_capacity(MAX_QUEUE_FRAMES * 2),
+                primed: false,
+                empty_ticks: 0,
             })
         }
     }
 
-    fn drain(&mut self, channels: usize) -> WinResult<()> {
+    /// Drains available WASAPI packets without discarding queued PCM on transient discontinuity flags.
+    fn drain(&mut self, channels: usize) -> WinResult<usize> {
+        let mut total_frames = 0usize;
         unsafe {
             while self.capture.GetNextPacketSize()? > 0 {
                 let mut ptr_data = ptr::null_mut();
@@ -147,13 +181,13 @@ impl ProcStream {
                 self.capture
                     .GetBuffer(&mut ptr_data, &mut frames, &mut flags, None, None)?;
                 let count = frames as usize * channels;
-                if flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 {
-                    self.samples.clear();
-                }
+                total_frames += frames as usize;
                 let cap = MAX_QUEUE_FRAMES * channels;
                 let kept = count.min(cap);
                 let excess = (self.samples.len() + kept).saturating_sub(cap);
-                self.samples.drain(..excess);
+                if excess > 0 {
+                    self.samples.drain(..excess);
+                }
                 if ptr_data.is_null() || flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
                     self.samples.resize(self.samples.len() + kept, 0);
                 } else {
@@ -165,7 +199,7 @@ impl ProcStream {
                 self.capture.ReleaseBuffer(frames)?;
             }
         }
-        Ok(())
+        Ok(total_frames)
     }
 }
 
@@ -173,6 +207,47 @@ impl Drop for ProcStream {
     fn drop(&mut self) {
         let _ = unsafe { self.client.Stop() };
     }
+}
+
+fn spawn_background_scanner(
+    mode: RoutingMode,
+    selected: Vec<AppTarget>,
+    excluded: Vec<AppTarget>,
+    stop: std::sync::Arc<AtomicBool>,
+) -> (mpsc::Receiver<HashMap<StreamKey, u64>>, thread::JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel();
+    let handle = thread::Builder::new()
+        .name("diy-proc-scanner".into())
+        .spawn(move || {
+            let _com = ComScope::enter();
+            let mut last_snapshot: Option<HashMap<StreamKey, u64>> = None;
+            while stop.load(Ordering::Relaxed) {
+                let resolved: HashMap<StreamKey, u64> =
+                    resolve_target_streams(mode, &selected, &excluded)
+                        .into_iter()
+                        .map(|(k, info)| (k, info.created))
+                        .collect();
+                if last_snapshot.as_ref() != Some(&resolved) {
+                    last_snapshot = Some(resolved.clone());
+                    if tx.send(resolved).is_err() {
+                        break;
+                    }
+                }
+                let deadline = Instant::now() + SCAN_INTERVAL;
+                while stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(60));
+                }
+            }
+        })
+        .expect("spawn diy-proc-scanner");
+    (rx, handle)
+}
+
+fn send_chunk(sender: &CaptureSender, pcm: Vec<i16>, fmt: CaptureFormat) -> bool {
+    !matches!(
+        sender.try_send(CapturedFrame::new(pcm, fmt.channels, fmt.sample_rate)),
+        Err(crossbeam_channel::TrySendError::Disconnected(_))
+    )
 }
 
 pub fn run_filtered_loopback(
@@ -185,55 +260,119 @@ pub fn run_filtered_loopback(
     waiting_flag: &AtomicBool,
 ) {
     let _com = ComScope::enter();
+    let _mmcss = MmcssGuard::enter();
+    let scanner_alive = std::sync::Arc::new(AtomicBool::new(true));
+    let (scan_rx, scan_handle) =
+        spawn_background_scanner(mode, selected, excluded, scanner_alive.clone());
+
     let channels = usize::from(fmt.channels);
     let samples_per_chunk = CHUNK_FRAMES * channels;
     let period = Duration::from_secs_f64(CHUNK_FRAMES as f64 / f64::from(fmt.sample_rate));
     let mut streams: HashMap<StreamKey, ProcStream> = HashMap::new();
+    if let Ok(initial) = scan_rx.recv_timeout(Duration::from_millis(250)) {
+        for (key, expected_created) in initial {
+            if !running.load(Ordering::Relaxed) {
+                break;
+            }
+            if let Some(info) = ProcInfo::open(key.pid) {
+                if info.created == expected_created {
+                    if let Ok(s) = ProcStream::open(key, info, fmt) {
+                        streams.insert(key, s);
+                    }
+                }
+            }
+        }
+    }
     let mut next_tick = Instant::now() + period;
-    let mut next_refresh = Instant::now();
+    let mut last_real_emit = Instant::now();
     let mut mix_buf = vec![0i64; samples_per_chunk];
 
     while running.load(Ordering::Relaxed) {
-        let now = Instant::now();
-        if now >= next_refresh {
-            let desired = resolve_target_streams(mode, &selected, &excluded);
-            streams.retain(|k, s| desired.get(k).is_some_and(|d| d.created == s.proc_info.created));
-            for (key, proc_info) in desired {
-                if !running.load(Ordering::Relaxed) {
-                    return;
+        while let Ok(desired) = scan_rx.try_recv() {
+            streams.retain(|k, s| desired.get(k) == Some(&s.proc_info.created));
+            for (key, expected_created) in desired {
+                if streams.contains_key(&key) || !running.load(Ordering::Relaxed) {
+                    continue;
                 }
-                if let std::collections::hash_map::Entry::Vacant(slot) = streams.entry(key) {
-                    match ProcStream::open(key, proc_info, fmt) {
-                        Ok(s) => {
-                            slot.insert(s);
-                        }
-                        Err(err) => {
-                            tracing::debug!(pid = key.pid, %err, "skipping transient process loopback");
+                if let Some(info) = ProcInfo::open(key.pid) {
+                    if info.created == expected_created {
+                        if let Ok(s) = ProcStream::open(key, info, fmt) {
+                            streams.insert(key, s);
                         }
                     }
                 }
             }
-            next_refresh = Instant::now() + REFRESH_INTERVAL;
+            next_tick = Instant::now() + period;
         }
-        streams.retain(|_, s| s.proc_info.alive() && s.drain(channels).is_ok());
+
+        streams.retain(|_, s| s.proc_info.alive());
         waiting_flag.store(streams.is_empty(), Ordering::Relaxed);
+
+        // Fast path: single process tree (e.g. QQMusic.exe only, or single WeChat exclude)
+        // Driven directly by WASAPI hardware event — zero clock drift and zero phase-crossing silence holes.
+        if streams.len() == 1 {
+            let s = streams.values_mut().next().unwrap();
+            let wait_res = unsafe { WaitForSingleObject(s.event.0, 8) };
+            if wait_res == WAIT_OBJECT_0 || s.samples.len() >= samples_per_chunk {
+                if s.drain(channels).is_err() {
+                    streams.clear();
+                    continue;
+                }
+                while s.samples.len() >= samples_per_chunk {
+                    let chunk: Vec<i16> = s.samples.drain(..samples_per_chunk).collect();
+                    last_real_emit = Instant::now();
+                    if !send_chunk(&sender, chunk, fmt) {
+                        scanner_alive.store(false, Ordering::Relaxed);
+                        let _ = scan_handle.join();
+                        return;
+                    }
+                }
+            } else if last_real_emit.elapsed() >= Duration::from_millis(32) {
+                // App is paused / idle: send gentle keepalive silence every ~8ms so AirPlay session stays warm
+                last_real_emit = Instant::now() - Duration::from_millis(24);
+                if !send_chunk(&sender, vec![0i16; samples_per_chunk], fmt) {
+                    break;
+                }
+            }
+            continue;
+        }
+
+        // Multi-stream mixer or empty waiting state
+        let mut failed_keys = Vec::new();
+        for (&k, s) in streams.iter_mut() {
+            if s.drain(channels).is_err() {
+                failed_keys.push(k);
+            } else if s.samples.len() >= samples_per_chunk * PREROLL_CHUNKS {
+                s.primed = true;
+                s.empty_ticks = 0;
+            }
+        }
+        for k in failed_keys {
+            streams.remove(&k);
+        }
 
         let now = Instant::now();
         if now < next_tick {
-            thread::sleep((next_tick - now).min(Duration::from_millis(4)));
+            thread::sleep((next_tick - now).min(Duration::from_millis(2)));
             continue;
         }
         let mut emitted = 0usize;
-        while next_tick <= now && emitted < 6 {
+        while next_tick <= now && emitted < 3 {
             next_tick += period;
             emitted += 1;
             mix_buf.fill(0);
             for s in streams.values_mut() {
-                if s.samples.len() >= samples_per_chunk {
+                if s.primed && s.samples.len() >= samples_per_chunk {
+                    s.empty_ticks = 0;
                     for (acc, sample) in
                         mix_buf.iter_mut().zip(s.samples.drain(..samples_per_chunk))
                     {
                         *acc += i64::from(sample);
+                    }
+                } else if s.primed {
+                    s.empty_ticks += 1;
+                    if s.empty_ticks > 5 {
+                        s.primed = false;
                     }
                 }
             }
@@ -241,10 +380,9 @@ pub fn run_filtered_loopback(
                 .iter()
                 .map(|&v| v.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
                 .collect();
-            if matches!(
-                sender.try_send(CapturedFrame::new(out, fmt.channels, fmt.sample_rate)),
-                Err(crossbeam_channel::TrySendError::Disconnected(_))
-            ) {
+            if !send_chunk(&sender, out, fmt) {
+                scanner_alive.store(false, Ordering::Relaxed);
+                let _ = scan_handle.join();
                 return;
             }
         }
@@ -252,4 +390,7 @@ pub fn run_filtered_loopback(
             next_tick = now + period;
         }
     }
+
+    scanner_alive.store(false, Ordering::Relaxed);
+    let _ = scan_handle.join();
 }

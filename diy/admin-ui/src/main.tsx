@@ -1,4 +1,5 @@
 import "@ankotti/admin-ui/styles.css";
+import "./app.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AdminProvider, NotificationProvider } from "@ankotti/admin-ui";
@@ -15,7 +16,6 @@ createRoot(rootEl).render(
       storageKey="airsend-diy:console"
       palette="ocean"
       pointer="fine"
-      nav={{ collapsed: false, hoverExpand: true }}
       defaults={{
         timeZone: "Asia/Shanghai",
         currency: "CNY",

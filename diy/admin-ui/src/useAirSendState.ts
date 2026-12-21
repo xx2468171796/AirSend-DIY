@@ -5,35 +5,28 @@ import {
   groupDevices,
   primaryIpOf,
   routesFor,
-  type ActivityEntry,
+  type AppTarget,
   type AudioEndpoint,
   type AudioOptions,
   type Device,
   type DiyRoutingConfig,
-  type LatencyPreset,
   type RoutingMode,
   type RunningAudioApp,
-  type SessionStatus,
   type SoundbarCommandPayload,
   type SoundbarStatus,
   type StreamingInfo,
 } from "./types";
 
 const DEFAULT_ROUTING: DiyRoutingConfig = {
-  version: 1,
   mode: "system_all",
-  selected_apps: [{ exe_name: "QQMusic.exe", label: "QQ 音乐" }],
-  excluded_apps: [{ exe_name: "WeChat.exe", label: "微信" }],
+  selected_apps: [{ exe_name: "qqmusic.exe", display_name: "QQ 音乐" }],
+  excluded_apps: [
+    { exe_name: "wechat.exe", display_name: "微信" },
+    { exe_name: "weixin.exe", display_name: "微信新版" },
+  ],
   ultra_low_local_buffer: true,
+  system_device_id: null,
 };
-
-interface LiveSnapshot {
-  fetchedAt: number;
-  activeStreams: StreamingInfo[];
-  sessionStatus: SessionStatus;
-  soundbar: SoundbarStatus;
-  runningApps: RunningAudioApp[];
-}
 
 export function useAirSendState() {
   const notify = useNotify();
@@ -44,12 +37,8 @@ export function useAirSendState() {
   const [actionBusy, setActionBusy] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
 
-  const [volumePct, setVolumePct] = useState(36);
-  const [latencyMs, setLatencyMs] = useState(80);
-  const [multiDevice, setMultiDevice] = useState(true);
-  const [autoReconnect, setAutoReconnect] = useState(true);
-  const [localBuffer, setLocalBuffer] = useState(true);
-
+  const [fallbackVolumePct, setFallbackVolumePct] = useState(60);
+  const [latencyMs, setLatencyMs] = useState(100);
   const [audioEndpoints, setAudioEndpoints] = useState<AudioEndpoint[]>([]);
   const [audioOptions, setAudioOptions] = useState<AudioOptions>({
     device_id: null,
@@ -59,74 +48,25 @@ export function useAirSendState() {
 
   const [routing, setRouting] = useState<DiyRoutingConfig>(DEFAULT_ROUTING);
   const [runningApps, setRunningApps] = useState<RunningAudioApp[]>([]);
-  const [presets, setPresets] = useState<LatencyPreset[]>([]);
   const [soundbar, setSoundbar] = useState<SoundbarStatus | undefined>(undefined);
-  const [sessionStatus, setSessionStatus] = useState<SessionStatus | undefined>(undefined);
-  const [diagnosticsJson, setDiagnosticsJson] = useState("");
   const [targetSoundbarIp, setTargetSoundbarIp] = useState<string | undefined>(undefined);
 
-  const [logs, setLogs] = useState<ActivityEntry[]>(() => [
-    {
-      id: "boot",
-      at: Date.now(),
-      actor: "AirSend-DIY",
-      summary: "已初始化无线无损音频引擎与 IEEE 1588 gPTP 硬件时钟服务",
-      target: "本机 WASAPI · AirPlay 2",
-      result: "ok",
-    },
-  ]);
-
-  const appendLog = useCallback(
-    (summary: string, target: string, result: ActivityEntry["result"] = "ok", detail?: string) => {
-      setLogs((prev) => [
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          at: Date.now(),
-          actor: "本机控制台",
-          summary,
-          target,
-          result,
-          detail,
-        },
-        ...prev.slice(0, 99),
-      ]);
-    },
-    [],
-  );
-
   const syncKnownDevices = useCallback(() => {
-    const grouped = [...groupDevices(discoveredRef.current, false).values()].sort((a, b) =>
+    const grouped = [...groupDevices(discoveredRef.current).values()].sort((a, b) =>
       a.name.localeCompare(b.name),
     );
     setDevices(grouped);
   }, []);
 
-  const live = useLiveResource<LiveSnapshot>(
-    `airsend-live:${targetSoundbarIp ?? "auto"}`,
-    async () => {
-      const [streams, session, sb, apps] = await Promise.all([
-        backend.listStreaming(),
-        backend.getSessionStatus(),
-        backend.getSoundbarStatus(targetSoundbarIp),
-        backend.listRunningApps(),
-      ]);
-      return {
-        fetchedAt: Date.now(),
-        activeStreams: streams,
-        sessionStatus: session,
-        soundbar: sb,
-        runningApps: apps,
-      };
-    },
-    { intervalMs: 3000, dataTime: (d) => d.fetchedAt },
+  // Lightweight in-memory stream check only — zero process scanning or HTTP polling during playback!
+  const live = useLiveResource<StreamingInfo[]>(
+    "airsend-active-streams",
+    () => backend.listStreaming(),
+    { intervalMs: 3000 },
   );
 
   useEffect(() => {
-    if (!live.data) return;
-    setActiveStreams(live.data.activeStreams);
-    setSessionStatus(live.data.sessionStatus);
-    setSoundbar(live.data.soundbar);
-    setRunningApps(live.data.runningApps);
+    if (live.data) setActiveStreams(live.data);
   }, [live.data]);
 
   const startDiscoveryScan = useCallback(async () => {
@@ -144,6 +84,21 @@ export function useAirSendState() {
     );
   }, [syncKnownDevices]);
 
+  const refreshApps = useCallback(async () => {
+    const apps = await backend.listRunningApps();
+    setRunningApps(apps);
+  }, []);
+
+  const refreshSoundbar = useCallback(
+    async (ip?: string) => {
+      if (ip) setTargetSoundbarIp(ip);
+      const sb = await backend.getSoundbarStatus(ip ?? targetSoundbarIp);
+      setSoundbar(sb);
+      return sb;
+    },
+    [targetSoundbarIp],
+  );
+
   useEffect(() => {
     let cleanupDiscovery: (() => void) | undefined;
     let cleanupEvents: (() => void) | undefined;
@@ -153,9 +108,7 @@ export function useAirSendState() {
       cleanupDiscovery = await startDiscoveryScan();
       cleanupEvents = await backend.subscribeEvents({
         onAirPlayError: (payload) => {
-          const msg = `AirPlay 会话异常 (${payload.code})`;
-          setStreamError(msg);
-          appendLog(msg, "AirPlay 2 实时链路", "failed");
+          setStreamError(`连接中断 (${payload.code})，请点「连接播放」重试`);
           live.refresh();
         },
         onSession: (payload) => {
@@ -171,39 +124,41 @@ export function useAirSendState() {
         onSoundbarUpdated: (sb) => setSoundbar(sb),
       });
 
-      const [vol, lat, multi, buf, endpoints, opts, diy, streams, diag] = await Promise.all([
+      const [vol, lat, endpoints, opts, diy, streams, sb] = await Promise.all([
         backend.getVolume(),
         backend.getLatency(),
-        backend.getMultiDevice(),
-        backend.getLocalBuffer(),
         backend.listAudioOutputs(),
         backend.getAudioOptions(),
         backend.getDiyState(),
         backend.listStreaming(),
-        backend.exportDiagnostics().catch(() => ""),
+        backend.getSoundbarStatus().catch(() => undefined),
       ]);
       if (cancelled) return;
 
-      setVolumePct(Math.round(Math.max(0, Math.min(1, vol)) * 100));
       setLatencyMs(lat);
-      setMultiDevice(multi);
-      setLocalBuffer(buf);
       setAudioEndpoints(endpoints);
       setAudioOptions(opts);
       setRouting(diy.config);
       setRunningApps(diy.running_apps);
-      setPresets(diy.latency_presets);
       setActiveStreams(streams);
-      setDiagnosticsJson(diag);
+      if (sb) setSoundbar(sb);
+
+      // Unify volume: when StreamSDK soundbar is reachable, keep AirPlay software gain at 1.0 (0 dB lossless)
+      // so the single hardware volume slider controls actual loudness without hidden -26 dB attenuation.
+      if (sb?.reachable && vol < 0.99) {
+        await backend.setStreamVolume(1.0, streams.length > 0).catch(() => {});
+      } else {
+        setFallbackVolumePct(Math.round(Math.max(0.1, Math.min(1, vol)) * 100));
+      }
 
       if (streams.length === 0) {
         const last = await backend.getLastDevice().catch(() => null);
         if (last && !cancelled) {
           setTargetSoundbarIp(last.ip);
-          const deadline = Date.now() + 4500;
+          const deadline = Date.now() + 4000;
           let found: Device | undefined;
           while (!found && Date.now() < deadline && !cancelled) {
-            found = [...groupDevices(discoveredRef.current, false).values()].find((d) =>
+            found = [...groupDevices(discoveredRef.current).values()].find((d) =>
               d.addresses.includes(last.ip),
             );
             if (!found) await new Promise((r) => setTimeout(r, 250));
@@ -217,29 +172,26 @@ export function useAirSendState() {
           }
           if (found && !cancelled) {
             const prefs = await backend.getReceiverPreferences(found.id).catch(() => null);
-            if (prefs) {
-              setAutoReconnect(prefs.reconnect);
-              setVolumePct(Math.round(prefs.volume * 100));
-              setLatencyMs(prefs.latency_ms);
-            }
+            const useLat = prefs?.latency_ms ?? lat;
+            setLatencyMs(useLat);
             const route = routesFor(discoveredRef.current, found)[0] ?? found;
             try {
               setBusyDeviceId(found.id);
+              const useVol = sb?.reachable ? 1.0 : Math.max(0.35, prefs?.volume ?? 1.0);
               const started = await backend.startStreaming({
                 deviceId: route.id,
                 ip: last.ip,
                 port: route.port,
                 name: found.name,
-                volume: prefs?.volume ?? vol,
-                latencyMs: prefs?.latency_ms ?? lat,
+                volume: useVol,
+                latencyMs: useLat,
               });
+              if (sb?.reachable) {
+                await backend.patchReceiverPreferences(found.id, { volume: 1.0 }).catch(() => {});
+              }
               setActiveStreams([started]);
-              appendLog(
-                `已自动重连并启动无损推流 (${prefs?.latency_ms ?? lat} ms)`,
-                `${found.name} (${last.ip}:${route.port})`,
-              );
             } catch (err) {
-              setStreamError(errorText(err, "自动重连上次音箱失败"));
+              setStreamError(errorText(err, "自动重连回音壁失败"));
             } finally {
               setBusyDeviceId(null);
             }
@@ -261,66 +213,36 @@ export function useAirSendState() {
     setBusyDeviceId(device.id);
     setStreamError(null);
     try {
-      const append = multiDevice && activeStreams.length > 0;
+      const ip = primaryIpOf(device);
+      const sb = await refreshSoundbar(ip).catch(() => undefined);
       const prefs = await backend.getReceiverPreferences(device.id).catch(() => null);
-      const candidates = routesFor(discoveredRef.current, device);
-      let lastErr: unknown = new Error("未找到可用的 IPv4 音箱路由地址");
-      for (const route of candidates) {
-        const ip = primaryIpOf(route);
-        if (!ip) continue;
-        try {
-          const useVol = prefs?.volume ?? volumePct / 100;
-          const useLat = append ? latencyMs : (prefs?.latency_ms ?? latencyMs);
-          await backend.startStreaming({
-            deviceId: route.id,
-            ip,
-            port: route.port,
-            name: device.name,
-            volume: useVol,
-            latencyMs: useLat,
-            append,
-          });
-          await backend.saveLastDevice({ ip, port: route.port, name: device.name });
-          setTargetSoundbarIp(ip);
-          if (!append && prefs) {
-            setVolumePct(Math.round(prefs.volume * 100));
-            setLatencyMs(prefs.latency_ms);
-            setAutoReconnect(prefs.reconnect);
-          }
-          setActiveStreams(await backend.listStreaming());
-          appendLog(`已建立 AirPlay 2 无损推流 (${useLat} ms)`, `${device.name} (${ip}:${route.port})`);
-          notify(`正在向 ${device.name} 无损推流`);
-          live.refresh();
-          return;
-        } catch (err) {
-          lastErr = err;
-        }
+      const useLat = prefs?.latency_ms ?? latencyMs;
+      const useVol = sb?.reachable ? 1.0 : (prefs?.volume ?? fallbackVolumePct / 100);
+      const route = routesFor(discoveredRef.current, device)[0] ?? device;
+
+      await backend.startStreaming({
+        deviceId: route.id,
+        ip,
+        port: route.port,
+        name: device.name,
+        volume: useVol,
+        latencyMs: useLat,
+      });
+      await backend.saveLastDevice({ ip, port: route.port, name: device.name });
+      if (sb?.reachable) {
+        await backend.setStreamVolume(1.0, false).catch(() => {});
+        await backend.patchReceiverPreferences(device.id, { volume: 1.0 }).catch(() => {});
       }
-      throw lastErr;
+      setLatencyMs(useLat);
+      setActiveStreams(await backend.listStreaming());
+      notify(`已连接 ${device.name}`);
+      live.refresh();
     } catch (err) {
-      const msg = errorText(err, "连接音箱启动推流失败");
+      const msg = errorText(err, "连接回音壁失败");
       setStreamError(msg);
-      appendLog(msg, device.name, "failed");
       notify(msg, "error");
     } finally {
       setBusyDeviceId(null);
-      setActionBusy(false);
-    }
-  };
-
-  const handleDisconnect = async (device: Device) => {
-    setActionBusy(true);
-    try {
-      const ip = primaryIpOf(device);
-      if (activeStreams.length > 1) await backend.removeStreaming(ip, device.port);
-      else await backend.stopStreaming();
-      setActiveStreams(await backend.listStreaming());
-      appendLog("已手动断开音箱推流", `${device.name} (${ip}:${device.port})`);
-      notify(`已断开 ${device.name}`);
-      live.refresh();
-    } catch (err) {
-      notify(errorText(err, "断开推流失败"), "error");
-    } finally {
       setActionBusy(false);
     }
   };
@@ -330,47 +252,76 @@ export function useAirSendState() {
     try {
       await backend.stopStreaming();
       setActiveStreams([]);
-      appendLog("已停止全部无线推流会话", "全部活跃音箱");
-      notify("已停止无线推流");
+      notify("已停止无线播放");
       live.refresh();
     } catch (err) {
-      notify(errorText(err, "停止推流失败"), "error");
+      notify(errorText(err, "停止播放失败"), "error");
     } finally {
       setActionBusy(false);
     }
   };
 
-  const handleVolumeCommit = async (pct: number) => {
-    const ratio = Math.max(0, Math.min(1, pct / 100));
-    setVolumePct(pct);
+  const handleModeChange = async (mode: RoutingMode) => {
     try {
-      await backend.setStreamVolume(ratio, activeStreams.length > 0);
-      const firstDev = devices.find((d) => activeStreams.some((s) => s.ip === primaryIpOf(d)));
-      if (firstDev) await backend.patchReceiverPreferences(firstDev.id, { volume: ratio });
-    } catch (err) {
-      notify(errorText(err, "调节推流音量失败"), "error");
-    }
-  };
-
-  const handleQuickRouting = async (mode: RoutingMode) => {
-    try {
-      const saved = await backend.quickMode(mode, mode === "selected_apps" ? "QQMusic.exe" : undefined);
+      const saved = await backend.quickMode(mode, mode === "selected_apps" ? "qqmusic.exe" : undefined);
       setRouting(saved);
-      appendLog(`音源分流已实时热切换为「${mode}」`, "WASAPI HotSwitchCapture");
-      notify("音源分流模式已实时切换（不断连）");
+      if (mode !== "system_all") void refreshApps();
     } catch (err) {
-      notify(errorText(err, "切换音源模式失败"), "error");
+      notify(errorText(err, "切换声音来源失败"), "error");
     }
   };
 
-  const handleSaveRouting = async (next: DiyRoutingConfig) => {
+  const handleAppChipsChange = async (exes: string[], knownMap: ReadonlyMap<string, string>) => {
+    const targets: AppTarget[] = exes.map((exe) => ({
+      exe_name: exe,
+      display_name: knownMap.get(exe) ?? exe.replace(/\.exe$/i, ""),
+    }));
+    const next: DiyRoutingConfig =
+      routing.mode === "selected_apps"
+        ? { ...routing, selected_apps: targets }
+        : { ...routing, excluded_apps: targets };
     try {
       const saved = await backend.saveRouting(next);
       setRouting(saved);
-      appendLog("已更新应用级音源分流配置并热生效", `模式: ${saved.mode}`);
-      notify("音源分流规则已实时生效");
     } catch (err) {
-      notify(errorText(err, "保存音源配置失败"), "error");
+      notify(errorText(err, "更新软件名单失败"), "error");
+    }
+  };
+
+  const handleAddCustomApp = async (rawExe: string) => {
+    const exe = rawExe.trim().toLowerCase().endsWith(".exe")
+      ? rawExe.trim().toLowerCase()
+      : `${rawExe.trim().toLowerCase()}.exe`;
+    const target: AppTarget = { exe_name: exe, display_name: rawExe.trim().replace(/\.exe$/i, "") };
+    const next: DiyRoutingConfig =
+      routing.mode === "exclude_apps"
+        ? {
+            ...routing,
+            excluded_apps: [...routing.excluded_apps.filter((a) => a.exe_name !== exe), target],
+          }
+        : {
+            ...routing,
+            mode: "selected_apps",
+            selected_apps: [...routing.selected_apps.filter((a) => a.exe_name !== exe), target],
+          };
+    const saved = await backend.saveRouting(next);
+    setRouting(saved);
+    notify(`已添加 ${target.display_name}`);
+  };
+
+  const handleApplyLatency = async (ms: number) => {
+    if (ms === latencyMs) return;
+    setActionBusy(true);
+    try {
+      await backend.confirmLatency(ms);
+      setLatencyMs(ms);
+      const firstDev = devices.find((d) => activeStreams.some((s) => s.ip === primaryIpOf(d)));
+      if (firstDev) await backend.patchReceiverPreferences(firstDev.id, { latency_ms: ms });
+      notify(`无线延迟已切换为 ${ms} ms`);
+    } catch (err) {
+      notify(errorText(err, "切换延迟失败"), "error");
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -378,35 +329,20 @@ export function useAirSendState() {
     try {
       await backend.saveAudioOptions(next);
       setAudioOptions(next);
-      appendLog(
-        "已更新声卡捕获端点与时钟选项",
-        `本机静音: ${next.mute_local ? "开" : "关"} · 时钟: ${next.legacy_timing ? "NTP" : "gPTP"}`,
-      );
-      notify("声卡捕获与时钟配置已保存");
     } catch (err) {
-      notify(errorText(err, "保存音频选项失败"), "error");
-    }
-  };
-
-  const handleApplyLatency = async (ms: number) => {
-    setActionBusy(true);
-    try {
-      await backend.confirmLatency(ms);
-      setLatencyMs(ms);
-      const firstDev = devices.find((d) => activeStreams.some((s) => s.ip === primaryIpOf(d)));
-      if (firstDev) await backend.patchReceiverPreferences(firstDev.id, { latency_ms: ms });
-      appendLog(`已重协商无线缓冲延迟为 ${ms} ms`, "AirPlay 2 实时链路");
-      live.refresh();
-    } finally {
-      setActionBusy(false);
+      notify(errorText(err, "保存音频设置失败"), "error");
     }
   };
 
   const handleSoundbarCmd = async (cmd: SoundbarCommandPayload): Promise<SoundbarStatus> => {
     const updated = await backend.sendSoundbarCommand({ ...cmd, ip: cmd.ip ?? targetSoundbarIp });
     setSoundbar(updated);
-    appendLog(`已下发回音壁硬件控制指令 (${cmd.cmd})`, `${updated.model} (${updated.ip}:8080)`);
     return updated;
+  };
+
+  const handleFallbackVolume = async (pct: number) => {
+    setFallbackVolumePct(pct);
+    await backend.setStreamVolume(Math.max(0, Math.min(1, pct / 100)), activeStreams.length > 0);
   };
 
   return {
@@ -417,43 +353,26 @@ export function useAirSendState() {
     actionBusy,
     streamError,
     setStreamError,
-    volumePct,
-    setVolumePct,
+    fallbackVolumePct,
+    setFallbackVolumePct,
     latencyMs,
-    multiDevice,
-    setMultiDevice,
-    autoReconnect,
-    setAutoReconnect,
-    localBuffer,
-    setLocalBuffer,
     audioEndpoints,
-    setAudioEndpoints,
     audioOptions,
     routing,
-    setRouting,
     runningApps,
-    setRunningApps,
-    presets,
     soundbar,
-    setSoundbar,
-    sessionStatus,
-    diagnosticsJson,
-    setDiagnosticsJson,
-    targetSoundbarIp,
-    setTargetSoundbarIp,
-    logs,
-    live,
-    appendLog,
     syncKnownDevices,
     startDiscoveryScan,
+    refreshApps,
+    refreshSoundbar,
     handleConnect,
-    handleDisconnect,
     handleStopAll,
-    handleVolumeCommit,
-    handleQuickRouting,
-    handleSaveRouting,
-    handleSaveAudioOptions,
+    handleModeChange,
+    handleAppChipsChange,
+    handleAddCustomApp,
     handleApplyLatency,
+    handleSaveAudioOptions,
     handleSoundbarCmd,
+    handleFallbackVolume,
   };
 }
