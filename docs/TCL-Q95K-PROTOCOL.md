@@ -128,3 +128,30 @@ curl -G "http://192.168.5.109:8080/api/setData" \
    - 本仓库自动识别虚拟声卡链路（如 `FxSound Speakers -> 物理声卡/蓝牙耳机`），在 `Sync` 模式下仅静音桥接会话阻断未延迟直通声，再由 [`local_sync.rs`](../diy/rust/src/local_sync.rs) 将经过同一套 EQ 的音频延迟 `sync_delay_ms`（`0–2000 ms` 无锁实时可调）后送入物理声卡。
 3. **麦克风 Chirp 匹配滤波一键自动校准**：
    - [`auto_calibrate.rs`](../diy/rust/src/auto_calibrate.rs) 依次向电脑音箱与回音壁发送 100ms `900Hz -> 3400Hz` 线性调频扫频脉冲，用电脑麦克风录制 5 秒音频做匹配滤波互相关峰值检测，自动算出两台设备的真实声波到达时间差（含蓝牙耳机自身延迟与房间声速传播延迟）并一键对齐。
+
+---
+
+## 五、蓝牙 BLE GATT 主控 MCU 直控协议（输入源切换 / 原厂音效 / 9.1.4 硬件功放声道直控）
+
+TCL Q95K 的物理输入源切换（`电视 HDMI eARC / HDMI IN 1 / HDMI IN 2 / 光纤 / 蓝牙 / USB`）、机身硬件音效（`标准 / 影院 / 音乐 / 人声 / 游戏 / 体育`）与 **9.1.4 物理功放各声道硬件增益** 均运行在主控 MCU 上，通过低功耗蓝牙 **BLE GATT** 免配对直通控制（完整实现见 [`diy/rust/src/tcl_ble.rs`](../diy/rust/src/tcl_ble.rs) 与双场景快照引擎 [`diy/rust/src/soundbar_takeover.rs`](../diy/rust/src/soundbar_takeover.rs)）：
+
+- **广播名称**：`tcl_B14Q95K0_XXXX`（注意：回音壁同时只接受 1 个 BLE 连接，桌面端应采用 `<400 ms` 按需短连接事务并立即 `Close()`，避免锁死手机《TCL Home》App）。
+- **Service UUID**：`0000f500-0000-1000-8000-00805f9b34fb`
+  - **Write Characteristic**：`e49a25e0-f69a-11e8-8eb2-f2801f1b9fd1` (`WriteWithoutResponse`)
+  - **Notify Characteristic**：`e49a28e1-f69a-11e8-8eb2-f2801f1b9fd1` (`Notify`)
+- **14 字节标准指令帧结构**：
+  ```text
+  [ 0x52, 0x43, 0x01, <ftype>, 0x00, <checksum>, 0x00, 0x06, 0x00, <cmd>, <idx>, <val>, 0x00, 0x00 ]
+  ```
+  其中 `0x52 0x43` 为 `"RC"` 魔数，`checksum = sum(bytes[6..14]) & 0xFF`。
+
+| 指令说明 | `ftype` | `cmd` | `idx` / `val` 参数定义 | Notify 返回说明 |
+| --- | --- | --- | --- | --- |
+| 读取 199B 全量状态快照 | `0x05` | `0x01` | `idx=0, val=0` | `pkt[14]`=电源, `pkt[23]`=输入源, `pkt[13]`=音效模式, `pkt[22]`=静音, `pkt[25]-6`=低音档位 |
+| 切换物理输入源 | `0x01` | `0x0F` | `1`=HDMI eARC, `2`=光纤, `4`=USB, `5`=蓝牙, `6`=HDMI 1, `7`=HDMI 2 (`8`=Wi-Fi 自动触发) | `0x91` |
+| 切换机身硬件音效模式 | `0x01` | `0x05` | `0`=Standard(纯净直通), `1`=Voice, `2`=Music, `3`=Movie(影院), `4`=Game, `5`=Sports, `6`=Custom | `0x87` |
+| 电源开关切换 (Toggle) | `0x01` | `0x06` | `val=0`（需先读 `pkt[14]` 做幂等判断） | `0x88` |
+| 硬件夜间稳音 / 对白增强 | `0x01` | `0x02` / `0x04` | `0`=关闭, `1`=开启 | `0x84` / `0x86` |
+| 读取 9.1.4 硬件功放声道 JSON | `0x01` | `0x2A` | `val=0` | 返回 `{"center":1,"frontTop":4,"side":1,"wide":1,"rear":4,"front":3,"surroundState":0,"height":3,"subwoofer":1}` |
+| 写入单个硬件功放声道增益 | `0x01` | `0x26` | `idx`: `0`=center, `1`=frontTop, `2`=side, `3`=wide, `4`=rear, `5`=height, `6`=subwoofer, `7`=front (`val`: `-5..+5` i8 补码); `idx=8`=surroundState (`0..2`) | 返回最新 `0x2A` JSON |
+| 读取 7 段硬件 EQ / 固件版本 | `0x01` | `0x29` / `0x18` | `val=0` | 返回 7 段硬件 EQ JSON / `DSP:047HDMI:021WL:032MCU:021` |

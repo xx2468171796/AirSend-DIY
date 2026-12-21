@@ -106,6 +106,11 @@ impl HotSwitchCapture {
         if was_running {
             crate::pc_audio::release_stream_mute(&self.data_dir);
         }
+        if was_running {
+            if let Ok(ip) = crate::hooks::active_soundbar_ip(None) {
+                crate::soundbar_takeover::on_stream_stopped_async(self.data_dir.clone(), ip);
+            }
+        }
     }
 }
 

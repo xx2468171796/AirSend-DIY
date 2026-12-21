@@ -18,6 +18,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         let show = MenuItemBuilder::with_id("diy_show", "显示 / 隐藏主窗口").build(app)?;
         let sb_wake = MenuItemBuilder::with_id("diy_sb_wake", "回音壁：唤醒开机").build(app)?;
         let sb_mute = MenuItemBuilder::with_id("diy_sb_mute", "回音壁：静音 / 取消静音").build(app)?;
+        let sb_tv = MenuItemBuilder::with_id("diy_sb_tv", "回音壁：一键释放归还给电视 (HDMI eARC)").build(app)?;
         let sb_standby = MenuItemBuilder::with_id("diy_sb_standby", "回音壁：待机休眠").build(app)?;
         let mode_all = MenuItemBuilder::with_id("diy_mode_all", "音源：整机全部声音").build(app)?;
         let mode_apps =
@@ -26,13 +27,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             MenuItemBuilder::with_id("diy_mode_excl", "音源：整机声音 (排除微信等)").build(app)?;
         let repair_pc =
             MenuItemBuilder::with_id("diy_repair_pc", "本机声音：一键恢复电脑 / FxSound 发声").build(app)?;
-        let quit = MenuItemBuilder::with_id("diy_quit", "退出 AirSend-DIY（自动还原声卡）").build(app)?;
+        let quit = MenuItemBuilder::with_id("diy_quit", "退出 AirSend-DIY（自动还原声卡与电视）").build(app)?;
 
         let menu = MenuBuilder::new(app)
             .item(&show)
             .separator()
             .item(&sb_wake)
             .item(&sb_mute)
+            .item(&sb_tv)
             .item(&sb_standby)
             .separator()
             .item(&mode_all)
@@ -58,15 +60,27 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "diy_sb_wake" => run_tray_soundbar(app_handle, json!({ "cmd": "set_power", "online": true })),
             "diy_sb_standby" => run_tray_soundbar(app_handle, json!({ "cmd": "set_power", "online": false })),
             "diy_sb_mute" => toggle_tray_mute(app_handle),
+            "diy_sb_tv" => {
+                let handle = app_handle.clone();
+                std::thread::spawn(move || {
+                    if let Ok(res) = hooks::dispatch_ipc(
+                        "takeover_scene",
+                        Some(json!({ "scene": "tv_native", "switch_to_tv_input": true })),
+                    ) {
+                        let _ = handle.emit("diy://takeover-updated", res);
+                    }
+                });
+            }
             "diy_mode_all" => apply_tray_mode(app_handle, "system_all"),
             "diy_mode_apps" => apply_tray_mode(app_handle, "selected_apps"),
             "diy_mode_excl" => apply_tray_mode(app_handle, "exclude_apps"),
             "diy_repair_pc" => {
-                hooks::on_app_exit();
+                #[cfg(windows)]
+                crate::pc_audio::emergency_restore_all(&crate::guard::data_dir());
                 let _ = app_handle.emit("diy://routing-changed", json!({ "repaired": true }));
             }
             "diy_quit" => {
-                // Synchronously unmute FxSound & all physical endpoints BEFORE exiting!
+                // Synchronously unmute FxSound & restore TV snapshot BEFORE exiting!
                 hooks::on_app_exit();
                 app_handle.exit(0);
             }

@@ -325,6 +325,51 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
             let status = soundbar_control::query_full_status(ip);
             serde_json::to_value(status).map_err(|e| e.to_string())
         }
+        "takeover_status" => {
+            let refresh_ble = payload
+                .as_ref()
+                .and_then(|v| v.get("refresh_ble"))
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let ov = crate::soundbar_takeover::query_overview(&dir, refresh_ble);
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "takeover_policy" => {
+            let raw = payload.ok_or_else(|| "missing takeover_policy payload".to_string())?;
+            let store = crate::soundbar_takeover::update_policy(&dir, &raw)?;
+            let out = json!({ "store": store });
+            crate::ai_api::emit_ui_event("diy://takeover-updated", &out);
+            Ok(out)
+        }
+        "takeover_scene" => {
+            let raw = payload.ok_or_else(|| "missing takeover_scene payload".to_string())?;
+            let scene = raw
+                .get("scene")
+                .and_then(Value::as_str)
+                .unwrap_or("pc_takeover");
+            let ip = active_soundbar_ip(raw.get("ip").and_then(Value::as_str))?;
+            let cfg = settings::load_config(&dir);
+            let ov = if scene == "tv_native" {
+                let switch_in = raw
+                    .get("switch_to_tv_input")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                crate::soundbar_takeover::release_to_tv_native(&dir, ip, switch_in, cfg.allow_full_volume)?
+            } else {
+                let vol = cfg.saved_hw_volume.unwrap_or(soundbar_control::DEFAULT_HW_VOLUME);
+                crate::soundbar_takeover::enter_pc_takeover(&dir, ip, vol, cfg.allow_full_volume)?
+            };
+            let out = serde_json::to_value(&ov).map_err(|e| e.to_string())?;
+            crate::ai_api::emit_ui_event("diy://takeover-updated", &out);
+            Ok(out)
+        }
+        "ble_hw_cmd" => {
+            let raw = payload.ok_or_else(|| "missing ble_hw_cmd payload".to_string())?;
+            let ov = crate::soundbar_takeover::apply_hardware_command(&dir, &raw)?;
+            let out = serde_json::to_value(&ov).map_err(|e| e.to_string())?;
+            crate::ai_api::emit_ui_event("diy://takeover-updated", &out);
+            Ok(out)
+        }
         "soundbar_cmd" => {
             let raw = payload.ok_or_else(|| "missing soundbar command".to_string())?;
             let ip_str = raw.get("ip").and_then(Value::as_str);

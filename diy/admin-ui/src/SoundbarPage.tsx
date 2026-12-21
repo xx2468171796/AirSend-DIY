@@ -1,6 +1,6 @@
 // 本页用 T08 设置 / 表单页（PAGE-TEMPLATES.md §T08）
 import { useEffect, useState } from "react";
-import { Activity, Monitor, Power, RefreshCw, SlidersHorizontal, Speaker, Volume2 } from "lucide-react";
+import { Activity, Monitor, Power, RefreshCw, SlidersHorizontal, Speaker, Tv, Volume2 } from "lucide-react";
 import {
   Button,
   CopyableValue,
@@ -23,6 +23,7 @@ import {
   type Freshness,
 } from "@ankotti/admin-ui";
 import { SoundbarEqSection } from "./SoundbarEqSection";
+import { SoundbarHardwareBlePanel } from "./SoundbarHardwareBlePanel";
 import { SoundbarVolumeSection } from "./SoundbarVolumeSection";
 import { SpeakerChannelsPanel } from "./SpeakerChannelsPanel";
 import type {
@@ -167,6 +168,17 @@ export function SoundbarPage(props: SoundbarPageProps) {
       <SideNavLayout
         label="回音壁遥控与调音分节"
         sections={[
+          {
+            id: "takeover",
+            label: "电视/电脑接管与BLE直控",
+            icon: <Tv />,
+            content: (
+              <SoundbarHardwareBlePanel
+                streaming={props.streaming}
+                onAfterSceneChange={() => props.onRefresh()}
+              />
+            ),
+          },
           {
             id: "channels",
             label: "单独控制每个音箱与声道",

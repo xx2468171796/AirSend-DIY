@@ -1,0 +1,312 @@
+//! Direct WinRT BLE GATT transport for TCL Q95K / Q-series / S-series main MCU (`tcl_ble.rs`).
+//!
+//! Uses short-lived transactional BLE connections (<400 ms) over Service `0000f500-...` so the
+//! soundbar is never locked away from the user's phone `TCL Home` app when idle.
+
+pub use crate::tcl_ble_proto::*;
+
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex, OnceLock,
+};
+
+static BLE_TX_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static CACHED_BLE_ADDR: AtomicU64 = AtomicU64::new(0);
+
+pub fn set_cached_ble_addr(addr: u64) {
+    if addr != 0 {
+        CACHED_BLE_ADDR.store(addr, Ordering::Relaxed);
+    }
+}
+
+pub fn cached_ble_addr() -> Option<u64> {
+    let v = CACHED_BLE_ADDR.load(Ordering::Relaxed);
+    (v != 0).then_some(v)
+}
+
+#[cfg(windows)]
+mod win_impl {
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+    use windows::Devices::Bluetooth::Advertisement::{
+        BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher,
+        BluetoothLEScanningMode,
+    };
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue,
+        GattCommunicationStatus, GattValueChangedEventArgs, GattWriteOption,
+    };
+    use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothLEDevice};
+    use windows::Foundation::TypedEventHandler;
+    use windows::Storage::Streams::{DataReader, DataWriter};
+    use windows_core::GUID;
+
+    const SERVICE_F500: GUID = GUID::from_u128(0x0000f500_0000_1000_8000_00805f9b34fb);
+    const WRITE_UUID: GUID = GUID::from_u128(0xe49a25e0_f69a_11e8_8eb2_f2801f1b9fd1);
+    const NOTIFY_UUID: GUID = GUID::from_u128(0xe49a28e1_f69a_11e8_8eb2_f2801f1b9fd1);
+
+    pub fn scan_tcl_ble_addr(timeout_ms: u64) -> Result<(u64, String), String> {
+        let watcher = BluetoothLEAdvertisementWatcher::new().map_err(|e| e.to_string())?;
+        let _ = watcher.SetScanningMode(BluetoothLEScanningMode::Active);
+        let (tx, rx) = mpsc::channel::<(u64, String)>();
+        let handler = TypedEventHandler::<
+            BluetoothLEAdvertisementWatcher,
+            BluetoothLEAdvertisementReceivedEventArgs,
+        >::new(move |_, args| {
+            if let Some(a) = args.as_ref() {
+                let addr = a.BluetoothAddress().unwrap_or(0);
+                let name = a
+                    .Advertisement()
+                    .and_then(|ad| ad.LocalName())
+                    .map(|h| h.to_string_lossy())
+                    .unwrap_or_default();
+                let lower = name.to_ascii_lowercase();
+                if addr != 0 && (lower.starts_with("tcl_") || lower.contains("q95k")) {
+                    let _ = tx.send((addr, name));
+                }
+            }
+            Ok(())
+        });
+        let token = watcher.Received(&handler).map_err(|e| e.to_string())?;
+        watcher.Start().map_err(|e| e.to_string())?;
+        let found = rx.recv_timeout(Duration::from_millis(timeout_ms));
+        let _ = watcher.Stop();
+        let _ = watcher.RemoveReceived(token);
+        let (addr, name) = found.map_err(|_| {
+            "未扫描到 TCL 回音壁蓝牙 BLE 广播（请确认手机 TCL Home App 未独占连接）".to_string()
+        })?;
+        set_cached_ble_addr(addr);
+        Ok((addr, name))
+    }
+
+    fn write_pkt(ch: &GattCharacteristic, pkt: &[u8]) -> Result<(), String> {
+        let writer = DataWriter::new().map_err(|e| e.to_string())?;
+        writer.WriteBytes(pkt).map_err(|e| e.to_string())?;
+        let buf = writer.DetachBuffer().map_err(|e| e.to_string())?;
+        let st = ch
+            .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithoutResponse)
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
+        if st != GattCommunicationStatus::Success {
+            return Err(format!("BLE write failed: {st:?}"));
+        }
+        Ok(())
+    }
+
+    fn drain_packets(rx: &mpsc::Receiver<Vec<u8>>, wait_ms: u64, st: &mut BleHardwareStatus) {
+        let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms);
+        while let Ok(b) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            if b.len() >= 26 && b[0] == 0x52 && b[1] == 0x43 && b[3] == 0x05 {
+                parse_status_199(&b, st);
+            } else if b.len() > 12 && b[0] == 0x52 && b[1] == 0x43 && b[9] == CMD_GET_CHANNELS && b[10] == b'{' {
+                if let Ok(ch) = serde_json::from_slice::<BleChannelTrims>(&b[10..]) {
+                    st.channels = ch.clamped();
+                }
+            } else if b.len() > 12 && b[0] == 0x52 && b[1] == 0x43 && b[9] == CMD_GET_EQ7 && b[10] == b'{' {
+                if let Ok(eq) = serde_json::from_slice::<BleEq7Band>(&b[10..]) {
+                    st.eq_7band = Some(eq);
+                }
+            } else if b.len() > 12 && b[0] == 0x52 && b[1] == 0x43 && b[9] == CMD_FW_VERSION {
+                st.firmware_info = String::from_utf8_lossy(&b[10..]).trim().to_string();
+            }
+        }
+    }
+
+    fn apply_single_action(w_ch: &GattCharacteristic, cur_power: bool, act: &BleAction) {
+        match *act {
+            BleAction::SetPower(target_on) if cur_power != target_on => {
+                let _ = write_pkt(w_ch, &build_frame(CMD_POWER_TOGGLE, 0, 0x01));
+                thread::sleep(Duration::from_millis(120));
+            }
+            BleAction::SetPower(_) => {}
+            BleAction::SetMute(m) => {
+                let _ = write_pkt(w_ch, &build_frame(CMD_MUTE, u8::from(m), 0x01));
+                thread::sleep(Duration::from_millis(70));
+            }
+            BleAction::SetInput(code) => {
+                let _ = write_pkt(w_ch, &build_frame(CMD_INPUT, code, 0x01));
+                thread::sleep(Duration::from_millis(120));
+            }
+            BleAction::SetSoundMode(mode) => {
+                let _ = write_pkt(w_ch, &build_frame(CMD_SOUND_MODE, mode.min(6), 0x01));
+                thread::sleep(Duration::from_millis(90));
+            }
+            BleAction::SetToneLevel(lvl) => {
+                let raw = (lvl.clamp(-5, 5) + 6) as u8;
+                let _ = write_pkt(w_ch, &build_frame(CMD_TONE_LEVEL, raw, 0x01));
+                thread::sleep(Duration::from_millis(70));
+            }
+            BleAction::SetNightMode(on) => {
+                let _ = write_pkt(w_ch, &build_frame(CMD_NIGHT_MODE, u8::from(on), 0x01));
+                thread::sleep(Duration::from_millis(70));
+            }
+            BleAction::SetVoiceEnhance(on) => {
+                let _ = write_pkt(w_ch, &build_frame(CMD_VOICE_ENHANCE, u8::from(on), 0x01));
+                thread::sleep(Duration::from_millis(70));
+            }
+            BleAction::SetChannelTrim { idx, val } => {
+                let v = if idx == 8 { val.clamp(0, 2) } else { val.clamp(-5, 5) };
+                let _ = write_pkt(w_ch, &build_indexed_frame(CMD_CHANNEL_TRIM, idx, v, 0x01));
+                thread::sleep(Duration::from_millis(65));
+            }
+            BleAction::SetAllChannels(trims) => {
+                for (idx, val) in trims.to_indexed_pairs() {
+                    let _ = write_pkt(w_ch, &build_indexed_frame(CMD_CHANNEL_TRIM, idx, val, 0x01));
+                    thread::sleep(Duration::from_millis(45));
+                }
+            }
+        }
+    }
+
+    pub fn run_transaction(
+        hint_addr: Option<u64>,
+        actions: &[BleAction],
+    ) -> Result<BleHardwareStatus, String> {
+        let lock = BLE_TX_LOCK.get_or_init(|| Mutex::new(()));
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        let addr = match hint_addr.or_else(cached_ble_addr) {
+            Some(a) if a != 0 => {
+                set_cached_ble_addr(a);
+                a
+            }
+            _ => scan_tcl_ble_addr(2600)?.0,
+        };
+
+        let dev = match BluetoothLEDevice::FromBluetoothAddressAsync(addr)
+            .map_err(|e| e.to_string())?
+            .get()
+        {
+            Ok(d) => d,
+            Err(_) => {
+                let (fresh, _) = scan_tcl_ble_addr(2600)?;
+                BluetoothLEDevice::FromBluetoothAddressAsync(fresh)
+                    .map_err(|e| e.to_string())?
+                    .get()
+                    .map_err(|e| format!("连接回音壁 BLE 失败: {e}"))?
+            }
+        };
+
+        let ble_name = dev.Name().map(|h| h.to_string_lossy()).unwrap_or_default();
+        let svc_res = dev
+            .GetGattServicesForUuidWithCacheModeAsync(SERVICE_F500, BluetoothCacheMode::Uncached)
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
+        let services = svc_res.Services().map_err(|e| e.to_string())?;
+        if services.Size().unwrap_or(0) == 0 {
+            let _ = dev.Close();
+            return Err("无法打开回音壁 BLE F500 服务（若手机打开了 TCL Home App 请先关闭后台）".into());
+        }
+        let svc = services.GetAt(0).map_err(|e| e.to_string())?;
+        let ch_res = svc
+            .GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Uncached)
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
+        let chars = ch_res.Characteristics().map_err(|e| e.to_string())?;
+
+        let (mut write_ch, mut notify_ch) = (None, None);
+        for i in 0..chars.Size().unwrap_or(0) {
+            if let Ok(c) = chars.GetAt(i) {
+                if let Ok(u) = c.Uuid() {
+                    if u == WRITE_UUID {
+                        write_ch = Some(c);
+                    } else if u == NOTIFY_UUID {
+                        notify_ch = Some(c);
+                    }
+                }
+            }
+        }
+        let (Some(w_ch), Some(n_ch)) = (write_ch, notify_ch) else {
+            let _ = svc.Close();
+            let _ = dev.Close();
+            return Err("回音壁 BLE 特征值缺失".into());
+        };
+
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let handler = TypedEventHandler::<GattCharacteristic, GattValueChangedEventArgs>::new(
+            move |_, args| {
+                if let Some(a) = args.as_ref() {
+                    if let Ok(buf) = a.CharacteristicValue() {
+                        if let Ok(reader) = DataReader::FromBuffer(&buf) {
+                            let len = reader.UnconsumedBufferLength().unwrap_or(0) as usize;
+                            let mut bytes = vec![0u8; len];
+                            if reader.ReadBytes(&mut bytes).is_ok() {
+                                let _ = tx.send(bytes);
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            },
+        );
+        let token = n_ch.ValueChanged(&handler).map_err(|e| e.to_string())?;
+        let _ = n_ch
+            .WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue::Notify,
+            )
+            .map_err(|e| e.to_string())?
+            .get();
+
+        let mut status = BleHardwareStatus {
+            reachable: true,
+            ble_addr_hex: format!("{addr:012X}"),
+            ble_name,
+            ..BleHardwareStatus::default()
+        };
+
+        let _ = write_pkt(&w_ch, &build_frame(CMD_STATUS, 0, 0x05));
+        drain_packets(&rx, 170, &mut status);
+
+        for act in actions {
+            apply_single_action(&w_ch, status.power_on, act);
+        }
+
+        let _ = write_pkt(&w_ch, &build_frame(CMD_STATUS, 0, 0x05));
+        let _ = write_pkt(&w_ch, &build_frame(CMD_GET_CHANNELS, 0, 0x01));
+        let _ = write_pkt(&w_ch, &build_frame(CMD_GET_EQ7, 0, 0x01));
+        let _ = write_pkt(&w_ch, &build_frame(CMD_FW_VERSION, 0, 0x01));
+        drain_packets(&rx, 250, &mut status);
+
+        let _ = n_ch
+            .WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue::None,
+            )
+            .map(|op| op.get());
+        let _ = n_ch.RemoveValueChanged(token);
+        let _ = svc.Close();
+        let _ = dev.Close();
+        Ok(status)
+    }
+}
+
+pub fn query_ble_status(hint_addr: Option<u64>) -> Result<BleHardwareStatus, String> {
+    #[cfg(windows)]
+    {
+        win_impl::run_transaction(hint_addr, &[])
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hint_addr;
+        Err("BLE hardware control is only supported on Windows".into())
+    }
+}
+
+pub fn execute_ble_actions(
+    hint_addr: Option<u64>,
+    actions: &[BleAction],
+) -> Result<BleHardwareStatus, String> {
+    #[cfg(windows)]
+    {
+        win_impl::run_transaction(hint_addr, actions)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hint_addr, actions);
+        Err("BLE hardware control is only supported on Windows".into())
+    }
+}

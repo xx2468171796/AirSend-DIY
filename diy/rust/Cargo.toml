@@ -21,6 +21,12 @@ tauri = { version = "2", features = ["tray-icon"], optional = true }
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.57", features = [
     "implement",
+    "Foundation",
+    "Foundation_Collections",
+    "Storage_Streams",
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
+    "Devices_Bluetooth_GenericAttributeProfile",
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",

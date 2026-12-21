@@ -254,6 +254,30 @@ fn route_request(method: &str, path: &str, body: &str) -> (u16, Value) {
             Ok(v) => (200, v),
             Err(e) => (500, json!({ "ok": false, "error": e })),
         },
+        ("GET", "/api/hardware") => match hooks::dispatch_ipc("takeover_status", Some(json!({ "refresh_ble": true }))) {
+            Ok(v) => (200, json!({ "ok": true, "hardware": v })),
+            Err(e) => (500, json!({ "ok": false, "error": e })),
+        },
+        ("POST", "/api/hardware") => match serde_json::from_str::<Value>(body) {
+            Ok(v) => {
+                let action = if v.get("scene").is_some() {
+                    "takeover_scene"
+                } else if v.get("auto_takeover_bypass").is_some()
+                    || v.get("return_to_tv_on_stop").is_some()
+                    || v.get("flatten_hw_channels_on_pc").is_some()
+                    || v.get("preferred_tv_input").is_some()
+                {
+                    "takeover_policy"
+                } else {
+                    "ble_hw_cmd"
+                };
+                match hooks::dispatch_ipc(action, Some(v)) {
+                    Ok(res) => (200, json!({ "ok": true, "hardware": res })),
+                    Err(e) => (400, json!({ "ok": false, "error": e })),
+                }
+            }
+            Err(e) => (400, json!({ "ok": false, "error": format!("invalid JSON: {e}") })),
+        },
         ("POST", "/api/tuning") => match serde_json::from_str::<Value>(body) {
             Ok(v) => match apply_partial_tuning(&v) {
                 Ok(res) => (200, res),

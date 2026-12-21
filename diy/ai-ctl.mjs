@@ -188,6 +188,45 @@ async function main() {
     return;
   }
 
+  if (cmd === "hw" || cmd === "hardware" || cmd === "scene") {
+    if (args.length === 0 || args[0] === "status") {
+      console.log(JSON.stringify(await req("GET", "/api/hardware"), null, 2));
+      return;
+    }
+    if (args[0] === "pc" || args[0] === "pc_takeover") {
+      console.log(JSON.stringify(await req("POST", "/api/hardware", { scene: "pc_takeover" }), null, 2));
+      return;
+    }
+    if (args[0] === "tv" || args[0] === "tv_native") {
+      console.log(
+        JSON.stringify(
+          await req("POST", "/api/hardware", { scene: "tv_native", switch_to_tv_input: true }),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    const patch = { channels: {} };
+    for (const tok of args) {
+      const [k, rawV] = tok.split("=");
+      if (!k || rawV === undefined) continue;
+      const key = k.toLowerCase();
+      if (key === "input") patch.input = rawV;
+      else if (key === "mode" || key === "sound_mode") patch.sound_mode = rawV;
+      else if (key === "tone" || key === "bass") patch.tone_level = Number(rawV);
+      else if (key === "night") patch.night_mode = parseBool(rawV);
+      else if (key === "voice") patch.voice_enhance = parseBool(rawV);
+      else if (key === "auto_bypass") patch.auto_takeover_bypass = parseBool(rawV);
+      else if (key === "return_tv") patch.return_to_tv_on_stop = parseBool(rawV);
+      else if (key === "flatten_hw") patch.flatten_hw_channels_on_pc = parseBool(rawV);
+      else patch.channels[key] = Number(rawV);
+    }
+    if (Object.keys(patch.channels).length === 0) delete patch.channels;
+    console.log(JSON.stringify(await req("POST", "/api/hardware", patch), null, 2));
+    return;
+  }
+
   console.error(`Unknown command '${cmd}'. Run: node diy/ai-ctl.mjs help`);
   process.exit(1);
 }

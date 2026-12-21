@@ -54,10 +54,11 @@ pub fn maybe_run_watchdog_cli() -> bool {
 }
 
 pub fn on_app_exit() {
+    let dir = guard::data_dir();
     #[cfg(windows)]
-    {
-        let dir = guard::data_dir();
-        crate::pc_audio::emergency_restore_all(&dir);
+    crate::pc_audio::emergency_restore_all(&dir);
+    if let Ok(ip) = active_soundbar_ip(None) {
+        crate::soundbar_takeover::on_app_exit_sync(&dir, ip);
     }
 }
 
@@ -91,12 +92,16 @@ pub fn before_connect_receiver(ip: IpAddr, _initial_volume: Option<f32>) -> Opti
     }
     remember_soundbar_ip(ip);
     dsp_eq::set_soundbar_muted(false);
-    let cfg = settings::load_config(&guard::data_dir());
-    soundbar_control::ensure_awake_for_streaming_with_cap(
+    let dir = guard::data_dir();
+    crate::soundbar_takeover::pre_snapshot_wifi_before_stream(&dir, ip);
+    let cfg = settings::load_config(&dir);
+    let scalar = soundbar_control::ensure_awake_for_streaming_with_cap(
         ip,
         cfg.saved_hw_volume,
         cfg.allow_full_volume,
-    )
+    );
+    crate::soundbar_takeover::on_stream_starting_async(dir, ip);
+    scalar
 }
 
 pub fn recommended_render_delay_ms(latency_ms: Option<u32>) -> Option<u32> {

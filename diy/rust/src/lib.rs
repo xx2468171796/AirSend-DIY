@@ -20,10 +20,13 @@ pub mod pc_topology;
 pub mod session_mute;
 pub mod settings;
 pub mod soundbar_control;
+pub mod soundbar_takeover;
 pub mod speaker_channels;
 pub mod stream_quality;
 #[cfg(feature = "tauri-host")]
 pub mod tauri_host;
+pub mod tcl_ble;
+pub mod tcl_ble_proto;
 #[cfg(windows)]
 pub mod win_loopback;
 #[cfg(windows)]

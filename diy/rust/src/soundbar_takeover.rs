@@ -1,0 +1,394 @@
+//! PC Exclusive Bypass Takeover & TV Native Snapshot Engine (`soundbar_takeover.rs`).
+
+use crate::settings;
+use crate::soundbar_control::{self, SoundbarCommand};
+use crate::tcl_ble::{self, BleAction, BleChannelTrims, BleHardwareStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+const SNAPSHOT_FILE: &str = "diy-tv-snapshot.json";
+static STATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TvNativeSnapshot {
+    pub wifi_volume: i32,
+    pub wifi_postprocessing: bool,
+    pub wifi_eq_enabled: bool,
+    pub wifi_loudness: bool,
+    pub ble_captured: bool,
+    pub ble_input_code: u8,
+    pub ble_sound_mode: u8,
+    pub ble_tone_level: i8,
+    pub ble_night_mode: bool,
+    pub ble_voice_enhance: bool,
+    pub ble_channels: BleChannelTrims,
+}
+
+impl Default for TvNativeSnapshot {
+    fn default() -> Self {
+        Self {
+            wifi_volume: 25,
+            wifi_postprocessing: true,
+            wifi_eq_enabled: true,
+            wifi_loudness: false,
+            ble_captured: false,
+            ble_input_code: 1,
+            ble_sound_mode: 3,
+            ble_tone_level: 0,
+            ble_night_mode: false,
+            ble_voice_enhance: false,
+            ble_channels: BleChannelTrims {
+                front: 3,
+                center: 1,
+                subwoofer: 1,
+                rear: 2,
+                side: 1,
+                wide: 1,
+                front_top: 3,
+                height: 3,
+                surround_state: 1,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TakeoverStore {
+    pub ble_addr: Option<u64>,
+    pub ble_name: String,
+    pub auto_takeover_bypass: bool,
+    pub flatten_hw_channels_on_pc: bool,
+    pub return_to_tv_on_stop: bool,
+    pub preferred_tv_input: u8,
+    pub takeover_active: bool,
+    pub tv_snapshot: TvNativeSnapshot,
+}
+
+impl Default for TakeoverStore {
+    fn default() -> Self {
+        Self {
+            ble_addr: Some(0xFF61_4615_4954),
+            ble_name: "tcl_B14Q95K0_4954".into(),
+            auto_takeover_bypass: true,
+            flatten_hw_channels_on_pc: true,
+            return_to_tv_on_stop: true,
+            preferred_tv_input: 1,
+            takeover_active: false,
+            tv_snapshot: TvNativeSnapshot::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TakeoverOverview {
+    pub store: TakeoverStore,
+    pub ble: Option<BleHardwareStatus>,
+    pub ble_error: Option<String>,
+}
+
+pub fn load_store(dir: &Path) -> TakeoverStore {
+    let store: TakeoverStore = fs::read_to_string(dir.join(SNAPSHOT_FILE))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if let Some(addr) = store.ble_addr {
+        tcl_ble::set_cached_ble_addr(addr);
+    }
+    store
+}
+
+fn save_store(dir: &Path, store: &TakeoverStore) -> Result<(), String> {
+    let _ = fs::create_dir_all(dir);
+    let raw = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
+    fs::write(dir.join(SNAPSHOT_FILE), raw).map_err(|e| e.to_string())
+}
+
+fn parse_hex_addr(hex: &str) -> Option<u64> {
+    u64::from_str_radix(hex.trim().trim_start_matches("0x"), 16).ok()
+}
+
+fn sync_tv_snapshot_from_ble(store: &mut TakeoverStore, ble: &BleHardwareStatus) {
+    if let Some(addr) = parse_hex_addr(&ble.ble_addr_hex) {
+        store.ble_addr = Some(addr);
+    }
+    if !ble.ble_name.is_empty() {
+        store.ble_name = ble.ble_name.clone();
+    }
+    if !store.takeover_active {
+        store.tv_snapshot.ble_captured = true;
+        if (1..=7).contains(&ble.input_code) {
+            store.preferred_tv_input = ble.input_code;
+            store.tv_snapshot.ble_input_code = ble.input_code;
+        }
+        store.tv_snapshot.ble_sound_mode = ble.sound_mode_code;
+        store.tv_snapshot.ble_tone_level = ble.tone_level;
+        store.tv_snapshot.ble_night_mode = ble.night_mode;
+        store.tv_snapshot.ble_voice_enhance = ble.voice_enhance;
+        store.tv_snapshot.ble_channels = ble.channels;
+    }
+}
+
+fn finish_overview(store: TakeoverStore, ble_res: Result<BleHardwareStatus, String>) -> TakeoverOverview {
+    match ble_res {
+        Ok(ble) => TakeoverOverview { store, ble: Some(ble), ble_error: None },
+        Err(e) => TakeoverOverview { store, ble: None, ble_error: Some(e) },
+    }
+}
+
+pub fn query_overview(dir: &Path, refresh_ble: bool) -> TakeoverOverview {
+    let mut store = load_store(dir);
+    if !refresh_ble {
+        return TakeoverOverview { store, ble: None, ble_error: None };
+    }
+    match tcl_ble::query_ble_status(store.ble_addr) {
+        Ok(ble) => {
+            sync_tv_snapshot_from_ble(&mut store, &ble);
+            let _ = save_store(dir, &store);
+            TakeoverOverview { store, ble: Some(ble), ble_error: None }
+        }
+        Err(e) => TakeoverOverview { store, ble: None, ble_error: Some(e) },
+    }
+}
+
+pub fn enter_pc_takeover(
+    dir: &Path,
+    ip: IpAddr,
+    pc_vol: i32,
+    allow_full: bool,
+) -> Result<TakeoverOverview, String> {
+    let lock = STATE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = load_store(dir);
+    let sb = soundbar_control::query_full_status(ip);
+
+    if !store.takeover_active {
+        if sb.reachable {
+            store.tv_snapshot.wifi_postprocessing = sb.postprocessing;
+            store.tv_snapshot.wifi_eq_enabled = sb.eq_enabled;
+            store.tv_snapshot.wifi_loudness = sb.loudness;
+            store.tv_snapshot.wifi_volume = sb.volume.clamp(5, 60);
+        }
+        if let Ok(ble_now) = tcl_ble::query_ble_status(store.ble_addr) {
+            sync_tv_snapshot_from_ble(&mut store, &ble_now);
+        }
+    }
+
+    if sb.reachable {
+        let cap = if allow_full { 100 } else { soundbar_control::USER_MAX_HW_VOLUME };
+        let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetPostprocessing { enabled: false });
+        let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetEq { enabled: false });
+        let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetLoudness { enabled: false });
+        let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetVolume { volume: pc_vol.clamp(0, cap) });
+    }
+
+    let mut actions = vec![
+        BleAction::SetPower(true),
+        BleAction::SetSoundMode(0),
+        BleAction::SetNightMode(false),
+        BleAction::SetVoiceEnhance(false),
+        BleAction::SetToneLevel(0),
+    ];
+    if store.flatten_hw_channels_on_pc {
+        actions.push(BleAction::SetAllChannels(BleChannelTrims::default()));
+    } else {
+        actions.push(BleAction::SetChannelTrim { idx: 8, val: 0 });
+    }
+    let ble_res = tcl_ble::execute_ble_actions(store.ble_addr, &actions);
+    store.takeover_active = true;
+    save_store(dir, &store)?;
+    Ok(finish_overview(store, ble_res))
+}
+
+pub fn release_to_tv_native(
+    dir: &Path,
+    ip: IpAddr,
+    switch_to_tv_input: bool,
+    allow_full: bool,
+) -> Result<TakeoverOverview, String> {
+    let lock = STATE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = load_store(dir);
+    let snap = store.tv_snapshot.clone();
+    let cap = if allow_full { 100 } else { soundbar_control::USER_MAX_HW_VOLUME };
+
+    let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetPostprocessing { enabled: snap.wifi_postprocessing });
+    let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetEq { enabled: snap.wifi_eq_enabled });
+    let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetLoudness { enabled: snap.wifi_loudness });
+    let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetVolume { volume: snap.wifi_volume.clamp(5, cap) });
+
+    let mut actions = vec![
+        BleAction::SetSoundMode(snap.ble_sound_mode),
+        BleAction::SetToneLevel(snap.ble_tone_level),
+        BleAction::SetNightMode(snap.ble_night_mode),
+        BleAction::SetVoiceEnhance(snap.ble_voice_enhance),
+        BleAction::SetAllChannels(snap.ble_channels),
+    ];
+    if switch_to_tv_input {
+        let tv_in = if (1..=7).contains(&store.preferred_tv_input) { store.preferred_tv_input } else { 1 };
+        actions.push(BleAction::SetInput(tv_in));
+    }
+    let ble_res = tcl_ble::execute_ble_actions(store.ble_addr, &actions);
+    store.takeover_active = false;
+    save_store(dir, &store)?;
+    Ok(finish_overview(store, ble_res))
+}
+
+pub fn update_policy(dir: &Path, patch: &Value) -> Result<TakeoverStore, String> {
+    let mut store = load_store(dir);
+    if let Some(v) = patch.get("auto_takeover_bypass").and_then(Value::as_bool) {
+        store.auto_takeover_bypass = v;
+    }
+    if let Some(v) = patch.get("flatten_hw_channels_on_pc").and_then(Value::as_bool) {
+        store.flatten_hw_channels_on_pc = v;
+    }
+    if let Some(v) = patch.get("return_to_tv_on_stop").and_then(Value::as_bool) {
+        store.return_to_tv_on_stop = v;
+    }
+    if let Some(v) = patch.get("preferred_tv_input").and_then(Value::as_u64) {
+        if (1..=7).contains(&(v as u8)) {
+            store.preferred_tv_input = v as u8;
+            store.tv_snapshot.ble_input_code = v as u8;
+        }
+    }
+    if let Some(v) = patch.get("tv_volume").and_then(Value::as_i64) {
+        store.tv_snapshot.wifi_volume = (v as i32).clamp(5, 80);
+    }
+    save_store(dir, &store)?;
+    Ok(store)
+}
+
+pub fn apply_hardware_command(dir: &Path, patch: &Value) -> Result<TakeoverOverview, String> {
+    let mut store = load_store(dir);
+    let mut actions: Vec<BleAction> = Vec::new();
+
+    if let Some(p) = patch.get("power_on").and_then(Value::as_bool) {
+        actions.push(BleAction::SetPower(p));
+    }
+    if let Some(m) = patch.get("muted").and_then(Value::as_bool) {
+        actions.push(BleAction::SetMute(m));
+    }
+    if let Some(inp) = patch.get("input") {
+        let code = inp
+            .as_u64()
+            .map(|n| n as u8)
+            .or_else(|| inp.as_str().and_then(tcl_ble::parse_input_code))
+            .ok_or_else(|| "无效输入源（支持 earc / hdmi1 / hdmi2 / optical / bt / usb）".to_string())?;
+        actions.push(BleAction::SetInput(code));
+        if (1..=7).contains(&code) {
+            store.takeover_active = false;
+            store.preferred_tv_input = code;
+        }
+    }
+    if let Some(sm) = patch.get("sound_mode") {
+        let code = sm
+            .as_u64()
+            .map(|n| n as u8)
+            .or_else(|| sm.as_str().and_then(tcl_ble::parse_sound_mode))
+            .ok_or_else(|| "无效硬件音效模式（支持 standard / movie / music / voice / game / sports / custom）".to_string())?;
+        actions.push(BleAction::SetSoundMode(code));
+    }
+    if let Some(t) = patch.get("tone_level").and_then(Value::as_i64) {
+        actions.push(BleAction::SetToneLevel(t as i8));
+    }
+    if let Some(n) = patch.get("night_mode").and_then(Value::as_bool) {
+        actions.push(BleAction::SetNightMode(n));
+    }
+    if let Some(ve) = patch.get("voice_enhance").and_then(Value::as_bool) {
+        actions.push(BleAction::SetVoiceEnhance(ve));
+    }
+    if let Some(ch_obj) = patch.get("channels").and_then(Value::as_object) {
+        for (k, v) in ch_obj {
+            if let (Some(idx), Some(val)) = (tcl_ble::channel_idx_by_name(k), v.as_i64()) {
+                actions.push(BleAction::SetChannelTrim { idx, val: val as i8 });
+            }
+        }
+    }
+
+    let ble = tcl_ble::execute_ble_actions(store.ble_addr, &actions)?;
+    sync_tv_snapshot_from_ble(&mut store, &ble);
+    save_store(dir, &store)?;
+    Ok(TakeoverOverview { store, ble: Some(ble), ble_error: None })
+}
+
+pub fn pre_snapshot_wifi_before_stream(dir: &Path, ip: IpAddr) {
+    let lock = STATE_LOCK.get_or_init(|| Mutex::new(()));
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = load_store(dir);
+    if !store.auto_takeover_bypass || store.takeover_active {
+        return;
+    }
+    let sb = soundbar_control::query_full_status(ip);
+    if sb.reachable {
+        store.tv_snapshot.wifi_postprocessing = sb.postprocessing;
+        store.tv_snapshot.wifi_eq_enabled = sb.eq_enabled;
+        store.tv_snapshot.wifi_loudness = sb.loudness;
+        store.tv_snapshot.wifi_volume = sb.volume.clamp(5, 60);
+        let _ = save_store(dir, &store);
+    }
+}
+
+pub fn on_stream_starting_async(dir: PathBuf, ip: IpAddr) {
+    let store = load_store(&dir);
+    if !store.auto_takeover_bypass {
+        return;
+    }
+    let cfg = settings::load_config(&dir);
+    let pc_vol = cfg.saved_hw_volume.unwrap_or(soundbar_control::DEFAULT_HW_VOLUME);
+    let allow_full = cfg.allow_full_volume;
+    let _ = std::thread::Builder::new().name("diy-takeover-enter".into()).spawn(move || {
+        if let Ok(res) = enter_pc_takeover(&dir, ip, pc_vol, allow_full) {
+            if let Ok(val) = serde_json::to_value(&res) {
+                crate::ai_api::emit_ui_event("diy://takeover-updated", &val);
+            }
+        }
+    });
+}
+
+pub fn on_stream_stopped_async(dir: PathBuf, ip: IpAddr) {
+    let store = load_store(&dir);
+    if !store.auto_takeover_bypass || !store.takeover_active {
+        return;
+    }
+    let cfg = settings::load_config(&dir);
+    let switch_tv = store.return_to_tv_on_stop;
+    let allow_full = cfg.allow_full_volume;
+    let _ = std::thread::Builder::new().name("diy-takeover-restore".into()).spawn(move || {
+        if let Ok(res) = release_to_tv_native(&dir, ip, switch_tv, allow_full) {
+            if let Ok(val) = serde_json::to_value(&res) {
+                crate::ai_api::emit_ui_event("diy://takeover-updated", &val);
+            }
+        }
+    });
+}
+
+pub fn on_app_exit_sync(dir: &Path, ip: IpAddr) {
+    let store = load_store(dir);
+    if !store.auto_takeover_bypass || !store.takeover_active {
+        return;
+    }
+    let cfg = settings::load_config(dir);
+    let _ = release_to_tv_native(dir, ip, store.return_to_tv_on_stop, cfg.allow_full_volume);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn policy_persists_and_normalizes_tv_input() {
+        let tmp = std::env::temp_dir().join("airsend-takeover-test");
+        let _ = fs::remove_dir_all(&tmp);
+        let updated = update_policy(&tmp, &json!({ "return_to_tv_on_stop": false, "preferred_tv_input": 6, "tv_volume": 32 })).unwrap();
+        assert!(!updated.return_to_tv_on_stop);
+        assert_eq!(updated.preferred_tv_input, 6);
+        assert_eq!(load_store(&tmp).tv_snapshot.wifi_volume, 32);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
