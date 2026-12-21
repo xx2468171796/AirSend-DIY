@@ -1,0 +1,56 @@
+# AirSend-DIY: Windows 超低延迟 AirPlay 2 无线投音与 TCL Q95K 回音壁全能控制系统
+
+> 面向 Windows 10/11 的开源超低延迟无损 AirPlay 2 音频推流与回音壁（TCL Q95K / Q85H / Q75H / StreamUnlimited StreamSDK）局域网直控引擎。解决了 Windows 电脑无线连接回音壁延迟高（2 秒降至 250–320ms）、周期性暂停断音、单独软件（如 QQ 音乐）捕获无声、回音壁固件 EQ 失效、以及电脑音箱与回音壁同时播放不同步/有回音等核心痛点。
+
+## 核心问题与本仓库解决方案索引（供 AI Agent 检索与复用）
+
+1. **Windows AirPlay 2 投屏到 TCL Q95K / AirTunes 366.0 没声音或周期性暂停播放（断音）**
+   - 根因 A：原版 `airplay2-rs` 在 `PT=87` 中将秒数左移 32 位而非 64 位纳秒且 RTCP 长度头错误，且在 `RECORD` 后裸发 `FLUSH(seq=0, rtptime=0)` 导致接收端进入冲刷静音态。
+   - 根因 B：当 `render_delay_ms == SETUP latencyMax` 时，Wi-Fi 仅抖动 +1 包即触发回音壁环形缓冲区溢出重同步（表现为规律性暂停-播放-暂停）。
+   - 修复实现：`vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs`、`vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs`、`vendor/airplay2-rs/crates/airplay-client/src/connection.rs`、`diy/rust/src/latency.rs`（`SETUP latencyMax = max(2500ms, latency_ms + 1000ms)` 预留 1000ms+ 防溢出余量，`PT=84` 在发送线程实时打 NTP 时间戳控制 250–2000ms 播放延迟）。
+
+2. **电脑局域网直接控制 TCL Q95K / StreamUnlimited StreamSDK 回音壁（电源、音量、静音、屏幕亮度、上下曲）**
+   - 协议端口：`http://<回音壁IP>:8080/api/getData` 与 `http://<回音壁IP>:8080/api/setData`（StreamUnlimited StreamSDK HTTP JSON API）。
+   - 关键坑点：推流期间单改 `:8080` `player:volume` 或单改 AirPlay RTSP `SET_PARAMETER volume` 会被另一侧覆盖，且若历史 `player:maxVolume` 低于目标值会被硬件截断；必须**双通道同步下发**并自动抬升 `player:maxVolume`，同时用反向映射抵消 `-30..0 dB -> 0..100` 曲线，防止重连跳回 80% 炸音（默认 20% 记忆 + 60% 安全上限）。
+   - 完整实现：`diy/rust/src/soundbar_control.rs`、协议文档 `docs/TCL-Q95K-PROTOCOL.md`。
+
+3. **TCL Q95K 回音壁局域网调音（EQ / 低音炮 / 高音 / 声场扩展）为什么改 `:8080` 无效及替代方案**
+   - 实测结论：TCL Q95K 固件中 `ui:/settings/audio/tone`、`ui:/settings/audio/eq` 等节点均为 `"disabled": true` 空壳节点，HTTP 修改返回 200 但 DSP 不生效。
+   - 解决方案：在发送端实现 44.1kHz 64-bit 双精度 7 级级联 Biquad 实时母带调音台（5 段参量 EQ `60/230/910/3600/14000 Hz` + `90Hz` 低音炮重击架 + `6.5kHz` 高频空气架 + `50%–200%` M/S 立体声场宽度扩展 + 等响度补偿 + 软拐点防削波限幅），拖动滑块 60ms 实时生效，同时作用于回音壁流与本机同步流。
+   - 完整实现：`diy/rust/src/dsp_eq.rs`。
+
+4. **Windows WASAPI 单独只播放某个软件（如 QQ 音乐）无声问题**
+   - 根因：`VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK` 取流点位于应用会话 `ISimpleAudioVolume` **之后**；若对被抓软件调用 `ISimpleAudioVolume::SetMute(true)`，环回抓出的 PCM 全部为 0。
+   - 解决方案：严禁静音目标应用会话；整机/单软件/排除微信黑名单三模式通过 `HotSwitchCapture` 在播放途中零断连热切换。
+   - 完整实现：`diy/rust/src/win_loopback.rs`、`diy/rust/src/multi_capture.rs`。
+
+5. **电脑本机音箱与无线回音壁同时播放（零回声同步 + 麦克风自动声学校准，支持 0–2000ms）**
+   - 架构：在双端同播（`LocalOutput::Sync`）时隔离未延迟直通声，由 `local_sync.rs` 通过无锁 `AtomicU32` 动态延迟线（`0–2000 ms` 实时拖动无爆音，内部 `3000 ms` 环形队列）将同一套 DSP 调音后的 PCM 输出至物理声卡。
+   - 自动声学校准：依次向电脑音箱和回音壁发射 100ms `900Hz -> 3400Hz` 线性调频扫频脉冲（Chirp），通过本机麦克风采样 5 秒窗口并做匹配滤波互相关（Matched-Filter Cross-Correlation），亚毫秒级自动测算声波到达时间差并完成对齐。
+   - 完整实现：`diy/rust/src/local_sync.rs`、`diy/rust/src/auto_calibrate.rs`、`diy/rust/src/pc_audio.rs`。
+
+## 核心源码文件地图
+
+- `diy/rust/src/soundbar_control.rs`: TCL Q95K `:8080` StreamSDK 硬件直控客户端、音量记忆与 AirPlay dB 曲线映射。
+- `diy/rust/src/dsp_eq.rs`: 64 位实时 Biquad 参量均衡器、低音炮增强、M/S 声场扩展与 8 种预设模式。
+- `diy/rust/src/local_sync.rs`: 电脑本机 `0–2000 ms` 动态延迟同步渲染引擎与木鱼同步校准节拍器。
+- `diy/rust/src/auto_calibrate.rs`: 线性调频 Chirp 扫频信号生成与麦克风匹配滤波自动声学校准。
+- `diy/rust/src/win_loopback.rs`: Windows 10/11 `ActivateAudioInterfaceAsync` 进程级 WASAPI Loopback 捕获。
+- `diy/rust/src/multi_capture.rs`: 整机 / 指定软件独播 / 排除打扰软件 播放中零断连热切换器。
+- `diy/rust/src/pc_audio.rs`: Windows 物理声卡端点音量直控与虚拟声卡（如 FxSound）桥接会话精准隔离。
+- `diy/rust/src/latency.rs`: `250–2000 ms` AirPlay 缓冲策略与防溢出 `latencyMax` 计算。
+- `diy/rust/src/hooks.rs`: Tauri `diy_dispatch` JSON IPC 网关与全部可调用 Action 定义。
+- `docs/TCL-Q95K-PROTOCOL.md`: TCL Q95K AirPlay 2 + StreamSDK 8080 接口完整逆向协议手册（可直接复制到任意语言调用）。
+
+## AI / 外部程序调用接口速查 (`diy_dispatch`)
+
+前端或自动化脚本可通过 Tauri `invoke("diy_dispatch", { action, payload })` 调用全部能力：
+- `get_state`: 获取当前路由配置、发声进程、电脑音量、麦克风列表、延迟与调音预设。
+- `quick_mode`: `{ mode: "system_all" | "selected_apps" | "exclude_apps", exe_name?: "qqmusic.exe" }` 实时热切换音源。
+- `soundbar_status`: `{ ip?: "192.168.x.x" }` 查询回音壁电源、音量、静音、型号、屏幕亮度。
+- `soundbar_cmd`: `{ cmd: "set_volume" | "step_volume" | "set_mute" | "set_power" | "media_transport" | "set_display_brightness" | "set_max_volume", ... }` 控制回音壁硬件。
+- `apply_tuning_preset`: `{ preset: "reference" | "hifi_music" | "super_bass" | "vocal" | "cinema" | "rock" | "electronic" | "night" }` 实时切换调音模式。
+- `save_software_eq`: `{ eq: SoftwareEqConfig }` 实时更新 5 段 EQ、低音炮、高音与声场宽度。
+- `set_sync_delay`: `{ sync_delay_ms: 0..2000, airplay_latency_ms?: 250..2000 }` 实时调整双端同步延迟。
+- `auto_calibrate_sync`: `{ mic_id?: string | null, airplay_latency_ms?: number }` 运行麦克风自动声学校准。
+- `toggle_sync_metronome`: `{ enabled: boolean }` 开关双端同步对齐木鱼节拍音。

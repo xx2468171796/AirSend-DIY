@@ -21,11 +21,15 @@ const DIY_OWNED_PREFIXES = [
   "diy/",
   ".ankotti/",
   "docs/architecture.md",
+  "docs/TCL-Q95K-PROTOCOL.md",
   "docs/codemap/",
   "docs/memory/",
   "CLAUDE.md",
   "AGENTS.md",
   "DIY.md",
+  "README.md",
+  "llms.txt",
+  "src-tauri/icons/",
 ];
 
 const registry = JSON.parse(fs.readFileSync(REGISTRY_PATH, "utf8"));

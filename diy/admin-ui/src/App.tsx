@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Activity, AudioLines, Radio, SlidersHorizontal, Speaker } from "lucide-react";
+import { Activity, AudioLines, SlidersHorizontal, Speaker } from "lucide-react";
 import {
   AdminShell,
   AppearanceButton,
@@ -324,7 +324,7 @@ export function App() {
 
   return (
     <AdminShell
-      logo={<Radio />}
+      logo={<img src="/favicon.png" alt="" className="airsend-brand-icon" />}
       brand={
         <>
           AirSend <small>DIY 无线音频台</small>

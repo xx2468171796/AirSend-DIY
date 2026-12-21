@@ -41,9 +41,12 @@
   flex-shrink: 0;
 }
 
-.airsend-logo > svg {
-  width: 16px;
-  height: 16px;
+.airsend-brand-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  object-fit: contain;
+  display: block;
 }
 
 .airsend-actions {
