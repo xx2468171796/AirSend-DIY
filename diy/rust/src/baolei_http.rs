@@ -237,12 +237,34 @@ pub fn http_post_form(url: &str, pairs: &[(&str, &str)]) -> Result<(u16, Value),
     }
 }
 
+pub fn summarize_http_error(code: u16, body: &Value) -> String {
+    for key in ["error_description", "message", "error"] {
+        if let Some(msg) = body.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            return msg.chars().take(160).collect();
+        }
+    }
+    if let Some(raw) = body.get("raw").and_then(Value::as_str) {
+        let lower = raw.to_ascii_lowercase();
+        if raw.contains("SamWAF") || raw.contains("您的访问被阻止") || raw.contains("请求被阻止") {
+            return "请求被边缘网关 WAF 安全策略拦截，请联系管理员放行对应接口".into();
+        }
+        if lower.contains("<!doctype") || lower.contains("<html") || lower.contains("<style") {
+            return format!("边缘网关返回异常页面 (HTTP {code})");
+        }
+        let compact = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !compact.is_empty() {
+            return compact.chars().take(140).collect();
+        }
+    }
+    format!("HTTP 状态码 {code}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn rfc7636_pkce_s256_vector_and_query_parser_work() {
+    fn rfc7636_pkce_s256_vector_query_parser_and_waf_sanitizer_work() {
         assert_eq!(
             pkce_s256_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
@@ -250,5 +272,8 @@ mod tests {
         let q = parse_query_params("?code=abc%2B123&state=st_99");
         assert_eq!(q.get("code").map(String::as_str), Some("abc+123"));
         assert_eq!(q.get("state").map(String::as_str), Some("st_99"));
+        let waf = serde_json::json!({ "raw": "<!DOCTYPE html><html><style>body{}</style><h1>您的访问被阻止</h1>安全防护由SamWAF提供</html>" });
+        assert!(summarize_http_error(403, &waf).contains("WAF"));
+        assert!(!summarize_http_error(403, &waf).contains("<!DOCTYPE"));
     }
 }

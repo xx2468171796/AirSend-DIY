@@ -2,8 +2,8 @@
 
 use crate::baolei_http::{
     generate_pkce_pair, http_get_json, http_post_form, http_put_json, open_system_browser,
-    parse_query_params, random_token_url_safe, unix_ms_now, url_encode, DEFAULT_BAOLEI_HUB,
-    OIDC_CLIENT_ID,
+    parse_query_params, random_token_url_safe, summarize_http_error, unix_ms_now, url_encode,
+    DEFAULT_BAOLEI_HUB, OIDC_CLIENT_ID,
 };
 use crate::hooks;
 use crate::multi_capture;
@@ -162,7 +162,11 @@ pub fn save_local_profile(dir: &Path, name: &str, note: &str, overwrite_id: Opti
     }
     let mut store = load_local_store(dir);
     let now = unix_ms_now();
-    let id = overwrite_id.filter(|s| !s.trim().is_empty()).map(ToOwned::to_owned).unwrap_or_else(|| format!("prof-{now}"));
+    let id = overwrite_id
+        .filter(|s| !s.trim().is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| store.profiles.iter().find(|p| p.name == trimmed).map(|p| p.id.clone()))
+        .unwrap_or_else(|| format!("prof-{now}"));
     let entry = SavedConfigProfile {
         id: id.clone(),
         name: trimmed.to_string(),
@@ -285,8 +289,7 @@ pub fn handle_oidc_callback(dir: &Path, query_str: &str) -> Result<String, Strin
         ],
     )?;
     if status != 200 {
-        let msg = tok_json.get("error_description").or_else(|| tok_json.get("error")).and_then(Value::as_str).unwrap_or("换取令牌失败");
-        return Err(format!("堡垒机换取令牌失败 ({status}): {msg}"));
+        return Err(format!("堡垒机换取令牌失败 ({status}): {}", summarize_http_error(status, &tok_json)));
     }
     let access_token = tok_json.get("access_token").and_then(Value::as_str).ok_or_else(|| "返回缺少 access_token".to_string())?.to_string();
     let refresh_token = tok_json.get("refresh_token").and_then(Value::as_str).unwrap_or("").to_string();
@@ -357,9 +360,16 @@ fn push_store_to_cloud(dir: &Path, store: &mut LocalProfileStore) -> Result<(), 
         profiles: store.profiles.clone(),
     };
     let data_str = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
-    let (code, res) = http_put_json(&url, &auth.access_token, &json!({ "data": data_str }))?;
+    let body = match store.cloud_version {
+        Some(ver) => json!({ "data": data_str, "baseVersion": ver }),
+        None => json!({ "data": data_str }),
+    };
+    let (mut code, mut res) = http_put_json(&url, &auth.access_token, &body)?;
+    if code == 409 {
+        (code, res) = http_put_json(&url, &auth.access_token, &json!({ "data": data_str }))?;
+    }
     if code != 200 {
-        return Err(format!("上传云端存档失败 ({code}): {res}"));
+        return Err(format!("上传云端存档失败 ({code}): {}", summarize_http_error(code, &res)));
     }
     store.cloud_version = res.get("version").and_then(Value::as_u64);
     store.last_cloud_sync_ms = Some(unix_ms_now());
@@ -386,7 +396,7 @@ pub fn cloud_sync_bidirectional(dir: &Path) -> Result<ProfilesOverview, String> 
         }
         local.cloud_version = res.get("version").and_then(Value::as_u64);
     } else if code != 404 {
-        return Err(format!("拉取堡垒机云端配置失败 ({code}): {res}"));
+        return Err(format!("拉取堡垒机云端配置失败 ({code}): {}", summarize_http_error(code, &res)));
     }
     local.profiles.sort_by(|a, b| b.updated_unix_ms.cmp(&a.updated_unix_ms));
     push_store_to_cloud(dir, &mut local)?;
