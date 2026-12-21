@@ -7,7 +7,7 @@ Windows 桌面程序（Tauri + Rust），把电脑声音（整机 / 只某些软
 
 - 仓库：Gitea `admin/airsend-diy`，**工作分支是 `diy`**（`main` 只跟上游 `Pabldi08/AirSend`，不要改）。
   克隆：`git clone -b diy https://s3.alonelife.top:32112/admin/airsend-diy.git`
-- 规则：上游文件只加单行 `// DIY hook`，自定义代码放 `diy/rust/` 与 `diy/admin-ui/`，改动登记在 `diy/registry.json`。
+- 规则：上游文件只加单行钩子调用，自定义代码放 `diy/rust/` 与 `diy/admin-ui/`，改动登记在 `diy/registry.json`。
 
 ## 2. 构建与运行
 ```powershell

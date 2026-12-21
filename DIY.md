@@ -65,6 +65,7 @@
 | `vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs` | 修复 PT=87 (RTCP 长度 0x0006 + 64-bit BE 纳秒时钟 + cur_pos_rtp)、PT=84 (0x0007 + 锚点延迟) 及双端口重传响应 | 原版将 PTP 秒数左移 32 位导致时间戳偏到 30 天后且 RTCP 长度头非法，致使 TCL Q95K 丢弃全部音频包静音 | 保留 prepare_ptp_sync、prepare_sync_anchored 与 handle_retransmit 数据端口重传逻辑 |
 | `vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs` | 按 render_delay_ns / latency_min 计算延迟采样帧数并锚定当前时钟发送 PT=87 / PT=84 同步包 | 与 owntone / shairport-sync 标准对齐，确保 AirTunes/366.0 接收端准确锁定播放时间轴 | 保留 run_streamer 中 latency_samples 计算与 send_ptp_sync / send_sync_anchored 调用 |
 | `vendor/airplay2-rs/crates/airplay-client/src/connection.rs` | 启用 PTP SETPEERS (/peer-list-changed)、设置 NTP 非零 SSRC，并移除 RECORD 之后误发的无重握手 FLUSH | AirPlay 2.7.1 在 RECORD 后收到 FLUSH(seq=0,rtptime=0) 会将会话切回暂停冲刷态导致无声 | 保留 setup() 中的 SETPEERS 调用并确保 start_live_with_senders 不在 RECORD 后裸发 FLUSH |
+| `docs/HANDOFF.md` | 补充多 AI 交接说明文档 | 记录当前架构、构建验证命令、已知坑点与待办事项 | 保留 docs/HANDOFF.md |
 <!-- DIY-CHANGES:END -->
 
 ## 3. 跟进官方上游升级流程

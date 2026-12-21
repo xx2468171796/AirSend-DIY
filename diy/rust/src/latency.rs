@@ -75,19 +75,17 @@ pub fn latency_frames(latency_ms: u32) -> Result<(u32, u32), ()> {
 
 pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
     if ultra_enabled {
-        // INVARIANT: resume_ms <= refill_ms. The streamer only decodes while buffered < refill_ms
-        // and leaves `Buffering` once buffered >= resume_ms; resume > refill deadlocks forever
-        // (packets stop, input queue fills, soundbar goes silent).
+        // INVARIANT 1: resume_ms <= refill_ms (otherwise Buffering deadlocks forever).
+        // INVARIANT 2: startup_ms >= (sender_capacity + 3) * 8 ms so filling the bounded
+        // sender channel never drains `encoder_buffer` to 0 against WASAPI's 10 ms cadence.
         LiveStreamOptions {
-            // Q95K 的 8 ms 编码帧需要留出网络和 WASAPI 调度余量。
-            // 过小的队列会让发送线程频繁欠载，表现为已连接但回音壁无声。
-            buffer_ms: 160,
-            startup_ms: 64,
-            refill_ms: 64,
-            resume_ms: 32,
-            startup_timeout: Duration::from_millis(800),
-            sender_capacity: 8,
-            max_age: Some(Duration::from_millis(250)),
+            buffer_ms: 128,
+            startup_ms: 56,
+            refill_ms: 56,
+            resume_ms: 40,
+            startup_timeout: Duration::from_millis(500),
+            sender_capacity: 2,
+            max_age: Some(Duration::from_millis(200)),
         }
     } else {
         LiveStreamOptions::low_latency()
@@ -130,5 +128,10 @@ mod tests {
             assert!(o.resume_ms <= o.refill_ms, "resume must not exceed refill (deadlock)");
             assert!(o.startup_ms <= o.buffer_ms && o.refill_ms <= o.buffer_ms);
         }
+        let u = ultra_low_stream_options(true);
+        assert!(
+            u.startup_ms as usize >= (u.sender_capacity + 3) * 8,
+            "startup_ms must leave cushion in encoder_buffer after filling sender_tx"
+        );
     }
 }

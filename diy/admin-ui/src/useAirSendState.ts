@@ -120,8 +120,8 @@ export function useAirSendState() {
       }
     };
     void poll();
-    // admin-ui-audit-ignore short-poll: 回音壁音量可被手机和机身按键即时改变，需秒级同步显示。
-    const timer = window.setInterval(() => void poll(), 1000);
+    // admin-ui-audit-ignore short-poll: 回音壁音量可被手机和机身按键改变，每 4 秒同步一次并避免高频请求冲击回音壁 CPU。
+    const timer = window.setInterval(() => void poll(), 4000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

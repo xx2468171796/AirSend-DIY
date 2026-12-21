@@ -379,14 +379,24 @@ fn sender_thread_main(
                 last_send = send_time;
 
                 // Send all buffered packets
-                for (wire_packets, sync_data, captured_at, max_age) in burst_buffer.drain(..) {
+                for (wire_packets, mut sync_data, captured_at, max_age) in burst_buffer.drain(..) {
                     if crate::live_policy::expired(captured_at, max_age) {
                         metrics.stale_drops.fetch_add(1, Ordering::Relaxed);
                         metrics.force_sync.store(true, Ordering::Release);
                         continue;
                     }
-                    // Send sync packet to ALL targets' control dests
-                    if let Some(ref sync) = sync_data {
+                    // Send sync packet to ALL targets' control dests.
+                    // Stamp NTP sync (PT=84) at the exact UDP transmit instant so sender_tx queue
+                    // depth never introduces a clock-rate / phase jump on the receiver.
+                    if let Some(ref mut sync) = sync_data {
+                        if sync.len() == 20 && (sync[1] & 0x7F) == 84 {
+                            let now_ns = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_nanos() as u64;
+                            let ntp_now = unix_to_ntp(now_ns);
+                            sync[8..16].copy_from_slice(&ntp_now.to_be_bytes());
+                        }
                         for target in &targets {
                             let sock = target.control_socket.as_ref()
                                 .unwrap_or(&target.data_socket);
@@ -1308,7 +1318,7 @@ async fn run_streamer(
                 // Determine if sync is needed BEFORE borrowing rtp_sender
                 let need_sync = guard.metrics.force_sync.swap(false, Ordering::AcqRel)
                     || (guard.live_options.max_age.is_some() && guard.current_timestamp as u32 != rtp_ts)
-                    || first_packet || last_sync_rtp == 0
+                    || first_packet
                     || rtp_ts.wrapping_sub(last_sync_rtp) >= sample_rate;
                 if need_sync {
                     guard.metrics.rtp_sync_scheduled.fetch_add(1, Ordering::Relaxed);
