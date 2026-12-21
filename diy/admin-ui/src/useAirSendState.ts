@@ -40,7 +40,8 @@ export function useAirSendState() {
   const [actionBusy, setActionBusy] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
 
-  const [fallbackVolumePct, setFallbackVolumePct] = useState(60);
+  // 回音壁直控不可用时的无线兜底音量，启动默认 25%，仍受 60% 上限约束。
+  const [fallbackVolumePct, setFallbackVolumePct] = useState(25);
   const [latencyMs, setLatencyMs] = useState(100);
   const [audioEndpoints, setAudioEndpoints] = useState<AudioEndpoint[]>([]);
   const [audioOptions, setAudioOptions] = useState<AudioOptions>({
@@ -101,6 +102,30 @@ export function useAirSendState() {
     },
     [targetSoundbarIp],
   );
+
+  // 手机遥控器、机身按键和电脑都可能改变真实音量。
+  // 持续读取回音壁状态，让电脑滑块始终显示机身当前值。
+  useEffect(() => {
+    if (!targetSoundbarIp) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const sb = await backend.getSoundbarStatus(targetSoundbarIp);
+        if (!cancelled && sb.reachable) {
+          setSoundbar(sb);
+          setFallbackVolumePct(Math.min(60, Math.max(0, sb.volume)));
+        }
+      } catch {
+        // 回音壁暂时离线时保留最后一次已知状态，下一轮继续尝试。
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [targetSoundbarIp]);
 
   useEffect(() => {
     let cleanupDiscovery: (() => void) | undefined;
