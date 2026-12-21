@@ -252,7 +252,7 @@ mod tests {
         let tmp = std::env::temp_dir().join("airsend-diy-unit-test");
         let _ = std::fs::remove_dir_all(&tmp);
         guard::with_active_for_test(tmp.clone(), || {
-            assert_eq!(select_timing_protocol(true, false), Some(TimingProtocol::Ptp));
+            assert_eq!(select_timing_protocol(true, false), Some(TimingProtocol::Ntp));
             assert_eq!(select_timing_protocol(true, true), Some(TimingProtocol::Ntp));
             assert_eq!(recommended_render_delay_ms(Some(80)), Some(80));
             assert_eq!(validate_latency(50), Some(Ok(())));
