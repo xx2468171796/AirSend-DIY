@@ -90,11 +90,16 @@ export interface SoftwareEqConfig {
   preset: string;
   preamp_db: number;
   bands_db: [number, number, number, number, number];
+  bands_10_db?: [number, number, number, number, number, number, number, number, number, number];
   bass_db: number;
   treble_db: number;
   balance: number;
   stereo_width: number;
   loudness: boolean;
+  subsonic_filter?: boolean;
+  dialog_clarity?: number;
+  warmth?: number;
+  night_drc?: number;
 }
 
 export interface TuningPresetInfo {
@@ -103,10 +108,28 @@ export interface TuningPresetInfo {
   description: string;
   preamp_db: number;
   bands_db: [number, number, number, number, number];
+  bands_10_db?: [number, number, number, number, number, number, number, number, number, number];
   bass_db: number;
   treble_db: number;
   stereo_width: number;
   loudness: boolean;
+  subsonic_filter?: boolean;
+  dialog_clarity?: number;
+  warmth?: number;
+  night_drc?: number;
+}
+
+export interface AudioTelemetrySnapshot {
+  updated_unix_ms: number;
+  is_playing_audio: boolean;
+  rms_dbfs: number;
+  peak_dbfs: number;
+  limiter_reduction_db: number;
+  drc_gain_db: number;
+  spectrum_labels: string[];
+  spectrum_10_dbfs: number[];
+  bass_to_vocal_ratio_db: number;
+  ai_diagnosis: string[];
 }
 
 export interface PcAudioState {
@@ -154,6 +177,7 @@ export interface SpeakerChannelsConfig {
   subwoofer_muted: boolean;
   surround_pct: number;
   surround_muted: boolean;
+  crossover_hz?: number;
 }
 
 export interface ReceiverVolumeItem {
@@ -199,6 +223,8 @@ export interface DiyState {
   pc_audio?: PcAudioState | null;
   microphones?: MicEndpointInfo[];
   metronome_active?: boolean;
+  telemetry?: AudioTelemetrySnapshot;
+  ai_api_port?: number;
   default_latency_ms: number;
   min_latency_ms: number;
 }

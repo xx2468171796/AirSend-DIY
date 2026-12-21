@@ -20,6 +20,10 @@ fn default_100() -> i32 {
     100
 }
 
+fn default_xover() -> i32 {
+    120
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeakerChannelsConfig {
@@ -38,6 +42,9 @@ pub struct SpeakerChannelsConfig {
     #[serde(default = "default_100")]
     pub surround_pct: i32,
     pub surround_muted: bool,
+    /// Adjustable Linkwitz-Riley LR4 wireless subwoofer crossover (`60 ..= 180 Hz`, default `120 Hz`).
+    #[serde(default = "default_xover")]
+    pub crossover_hz: i32,
 }
 
 impl Default for SpeakerChannelsConfig {
@@ -53,6 +60,7 @@ impl Default for SpeakerChannelsConfig {
             subwoofer_muted: false,
             surround_pct: 100,
             surround_muted: false,
+            crossover_hz: 120,
         }
     }
 }
@@ -64,6 +72,7 @@ impl SpeakerChannelsConfig {
         self.front_right_pct = self.front_right_pct.clamp(0, 150);
         self.subwoofer_pct = self.subwoofer_pct.clamp(0, 180);
         self.surround_pct = self.surround_pct.clamp(0, 180);
+        self.crossover_hz = self.crossover_hz.clamp(60, 180);
         self
     }
 
@@ -208,9 +217,11 @@ impl Lr2Section {
     }
 }
 
-/// Real-time 4th-order Linkwitz-Riley (24 dB/oct @ 120Hz) Subwoofer + M/S Center/Surround mixer.
+/// Real-time 4th-order Linkwitz-Riley (24 dB/oct @ 60..180Hz) Subwoofer + M/S Center/Surround mixer.
 pub struct SpeakerChannelProcessor {
     seen_epoch: u64,
+    sample_rate: u32,
+    last_xover_hz: i32,
     bypass: bool,
     alpha_vocal_hi: f64,
     g_fl: f64,
@@ -227,11 +238,14 @@ pub struct SpeakerChannelProcessor {
 
 impl SpeakerChannelProcessor {
     pub fn new(sample_rate: u32) -> Self {
-        let fs = f64::from(sample_rate.max(8000));
+        let sr = sample_rate.max(8000);
+        let fs = f64::from(sr);
         let xover_hz = 120.0;
         let alpha_vocal_hi = 1.0 - (-2.0 * PI * 4800.0 / fs).exp();
         let mut p = Self {
             seen_epoch: 0,
+            sample_rate: sr,
+            last_xover_hz: 120,
             bypass: true,
             alpha_vocal_hi,
             g_fl: 1.0,
@@ -257,6 +271,19 @@ impl SpeakerChannelProcessor {
         self.seen_epoch = ep;
         let c = current_live_channels();
         self.bypass = c.is_bypass();
+        if c.crossover_hz != self.last_xover_hz {
+            self.last_xover_hz = c.crossover_hz;
+            let fs = f64::from(self.sample_rate);
+            let hz = f64::from(c.crossover_hz.clamp(60, 180));
+            for i in 0..2 {
+                let lp_c = Lr2Section::lowpass(fs, hz);
+                let hp_c = Lr2Section::highpass(fs, hz);
+                self.lp_l[i] = Lr2Section { z1: self.lp_l[i].z1, z2: self.lp_l[i].z2, ..lp_c };
+                self.lp_r[i] = Lr2Section { z1: self.lp_r[i].z1, z2: self.lp_r[i].z2, ..lp_c };
+                self.hp_l[i] = Lr2Section { z1: self.hp_l[i].z1, z2: self.hp_l[i].z2, ..hp_c };
+                self.hp_r[i] = Lr2Section { z1: self.hp_r[i].z1, z2: self.hp_r[i].z2, ..hp_c };
+            }
+        }
         self.g_fl = if c.front_left_muted { 0.0 } else { f64::from(c.front_left_pct) / 100.0 };
         self.g_c = if c.center_muted { 0.0 } else { f64::from(c.center_pct) / 100.0 };
         self.g_fr = if c.front_right_muted { 0.0 } else { f64::from(c.front_right_pct) / 100.0 };

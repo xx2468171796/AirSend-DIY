@@ -1,6 +1,9 @@
+pub mod ai_api;
 #[cfg(windows)]
 pub mod auto_calibrate;
 pub mod dsp_eq;
+pub mod dsp_presets;
+pub mod dsp_telemetry;
 pub mod guard;
 pub mod hooks;
 pub mod ipc_actions;

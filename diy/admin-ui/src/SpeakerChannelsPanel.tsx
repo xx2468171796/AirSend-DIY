@@ -242,7 +242,7 @@ export function SpeakerChannelsPanel(props: {
 
       <Panel
         title="回音壁各子音箱与声道单元独立分控（左前 / 中置 / 右前 / 无线低音炮 / 无线后环绕）"
-        description="针对 TCL Q95K 9.1.4 多单元物理分频架构，通过 115Hz Linkwitz-Riley 分频器与 Illusonic M/S 空间矩阵，单独调节每一组发声单元响度并支持单只音箱发声定位测试。"
+        description="针对 TCL Q95K 9.1.4 多单元物理分频架构，通过可调 60–180Hz 四阶 Linkwitz-Riley 分频器与 Illusonic M/S 空间矩阵，单独调节每一组发声单元响度并支持单只音箱发声定位测试。"
         actions={
           <ButtonGroup label="子音箱快捷操作">
             <Button
@@ -265,6 +265,26 @@ export function SpeakerChannelsPanel(props: {
         }
       >
         <FormSection>
+          <FormField
+            label={`无线低音炮 LR4 分频点 (${draft.crossover_hz ?? 120} Hz · 60–180 Hz 可调)`}
+            htmlFor="ch-sub-xover"
+            hint="低于该频率交由无线低音炮负责，高于该频率交由条形主音箱与无线后环绕负责（Q95K 客厅推荐 105–125 Hz）"
+            full
+          >
+            <Slider
+              id="ch-sub-xover"
+              label="无线低音炮分频点"
+              min={60}
+              max={180}
+              step={5}
+              unit=" Hz"
+              withInput
+              value={draft.crossover_hz ?? 120}
+              onChange={(v) => liveDragChannel({ crossover_hz: v })}
+              onCommit={(v) => commitChannel({ crossover_hz: v })}
+            />
+          </FormField>
+
           {units.map((u) => (
             <FormField
               key={u.id}

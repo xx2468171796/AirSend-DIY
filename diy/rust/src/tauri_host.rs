@@ -7,6 +7,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let dir = app.path().app_data_dir().ok();
+    let app_for_ai = app.clone();
+    crate::ai_api::register_ui_notifier(std::sync::Arc::new(move |event, payload| {
+        let _ = app_for_ai.emit(event, payload.clone());
+    }));
     hooks::activate(dir);
 
     if let Some(tray) = app.tray_by_id("main") {

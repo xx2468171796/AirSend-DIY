@@ -44,7 +44,20 @@
 - `diy/rust/src/hooks.rs`: Tauri `diy_dispatch` JSON IPC 网关与全部可调用 Action 定义。
 - `docs/TCL-Q95K-PROTOCOL.md`: TCL Q95K AirPlay 2 + StreamSDK 8080 接口完整逆向协议手册（可直接复制到任意语言调用）。
 
-## AI / 外部程序调用接口速查 (`diy_dispatch`)
+## AI 实时声学监控与直接操作 HTTP 接口 (`http://127.0.0.1:18960` & `node diy/ai-ctl.mjs`)
+
+当 `AirSend-DIY.exe` 在本机运行时，AI 无需通过 GUI，直接请求 `http://127.0.0.1:18960` 或调用 `node diy/ai-ctl.mjs` 即可闭环监控频谱并实时调音（所有修改 `<1ms` 生效并实时同步更新桌面 GUI 滑块）：
+
+- `GET  http://127.0.0.1:18960/api/help`: 获取完整 AI 自描述接口规范与参数范围。
+- `GET  http://127.0.0.1:18960/api/monitor`: 获取实时 10 段频谱电平 `spectrum_10_dbfs` (`31Hz..16kHz`)、`rms_dbfs`、`peak_dbfs`、`limiter_reduction_db`、`ai_diagnosis` 声学诊断建议，以及当前全部 10 段 EQ、塑形器、声道、音量与同步延迟状态。
+- `POST http://127.0.0.1:18960/api/tuning`: 支持增量局部 Patch 10 段 `0.1dB` 精度 EQ 与精细声学塑形器：
+  - 示例：`{"band_hz": {"125": -2.5, "2k": 1.8, "16k": 2.4}, "dialog_clarity": 35, "warmth": 20, "night_drc": 15, "subsonic_filter": true, "bass_db": 4.2, "stereo_width": 125}`
+- `POST http://127.0.0.1:18960/api/channels`: 增量 Patch 5 组子音箱单元音量/静音及 LR4 低音炮分频点 (`crossover_hz: 60..180`)：
+  - 示例：`{"subwoofer_pct": 120, "center_pct": 115, "surround_pct": 135, "crossover_hz": 110}`
+- `POST http://127.0.0.1:18960/api/action`: 调用任意控制动作 `{ "action": "soundbar_cmd" | "pc_audio_set" | "set_sync_delay" | "auto_calibrate_sync" | "set_stream_quality" | "quick_mode" | "test_speaker_unit", "payload": {...} }`。
+- CLI 快捷命令：`node diy/ai-ctl.mjs monitor` | `node diy/ai-ctl.mjs eq 125=-2.5 2k=+1.8 clarity=35 subsonic=on` | `node diy/ai-ctl.mjs channel sub=120 xover=110` | `node diy/ai-ctl.mjs volume sb=20 pc=40`。
+
+## Tauri 内部调用接口速查 (`diy_dispatch`)
 
 前端或自动化脚本可通过 Tauri `invoke("diy_dispatch", { action, payload })` 调用全部能力：
 - `get_state`: 获取当前路由配置、发声进程、电脑音量、麦克风列表、延迟与调音预设。

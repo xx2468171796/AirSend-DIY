@@ -49,12 +49,26 @@
 
 ---
 
-## 面向 AI Agent 与二次开发的快速调用指南
+## 面向 AI Agent 与二次开发的快速调用指南（内置 `127.0.0.1:18960` AI 实时监控与调音 API）
 
-如果你正在使用 **Claude Code / Cursor / Codex / Antigravity / ChatGPT** 等 AI 助手帮你解决 **TCL 回音壁控制** 或 **Windows 低延迟 AirPlay 2 推流** 问题，直接让你的 AI 阅读本仓库根目录下的以下两个文件即可直接复用全部协议与代码：
+`AirSend-DIY.exe` 启动后会自动在本机回环地址 **`http://127.0.0.1:18960`** 开启**实时声学频谱遥测与精细调音直控接口**，任何运行在本机的 AI 助手（**Claude Code / Cursor / Codex / Antigravity / Python / `curl`**）无需进入界面即可实时读取正在播放的 **10 段频谱能量 (`31Hz–16kHz dBFS`)、RMS/峰值电平、限幅压缩量与声学诊断建议**，并直接按 **`0.1 dB` 精度**微调 10 段 EQ、对白清晰度、电子管温暖谐波、28Hz 防轰头滤波、低音炮分频点及各音箱声道音量（桌面界面滑块会实时同步跟随跳动！）：
 
-1. **[`llms.txt`](llms.txt)**：专为大模型整理的问题根因索引、核心 Rust 模块路径与 Tauri `diy_dispatch` JSON IPC 全量接口表。
-2. **[`docs/TCL-Q95K-PROTOCOL.md`](docs/TCL-Q95K-PROTOCOL.md)**：TCL Q95K / StreamUnlimited StreamSDK `:8080` HTTP JSON 接口完整逆向文档（含 `curl` 示例、AirPlay `-30..0 dB` 音量换算公式、`AirTunes/366.0` 防断音黄金参数、以及固件禁用节点的绕过方案）。
+```bash
+# 1. AI 实时监控当前播放音乐的 10 段频谱能量 (dBFS) 与声学诊断建议
+node diy/ai-ctl.mjs monitor
+# 或直接 HTTP 请求：
+curl http://127.0.0.1:18960/api/monitor
+
+# 2. AI 按 0.1dB 精度实时精细调音（例如削减 125Hz 客厅驻波 -2.4dB，提亮 2kHz 人声 +1.8dB，开启 28Hz 防轰头与 35% 对白清晰度）
+node diy/ai-ctl.mjs eq 125=-2.4 2k=+1.8 16k=+2.2 clarity=35 warmth=20 subsonic=on
+
+# 3. AI 单独控制各子音箱声道与低音炮分频点 (60–180Hz)
+node diy/ai-ctl.mjs channel sub=120 center=115 surround=135 xover=110
+```
+
+同时仓库根目录下提供：
+1. **[`llms.txt`](llms.txt)**：专为大模型整理的问题根因索引、`127.0.0.1:18960` HTTP 接口规范、`diy/ai-ctl.mjs` CLI 用法与 Tauri `diy_dispatch` 全量接口表。
+2. **[`docs/TCL-Q95K-PROTOCOL.md`](docs/TCL-Q95K-PROTOCOL.md)**：TCL Q95K / StreamUnlimited StreamSDK `:8080` HTTP JSON 接口完整逆向文档。
 
 ### 核心代码模块速览
 

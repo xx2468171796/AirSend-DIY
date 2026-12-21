@@ -56,6 +56,9 @@ pub fn activate(data_dir: Option<PathBuf>) {
     dsp_eq::update_live_eq(cfg.software_eq);
     crate::speaker_channels::update_live_channels(cfg.speaker_channels);
     crate::stream_quality::set_live_quality(cfg.stream_quality);
+    if std::env::var_os("AIRSEND_DISABLE_AI_API").is_none() {
+        crate::ai_api::start_server_once();
+    }
     #[cfg(windows)]
     {
         crate::local_sync::set_delay_ms(cfg.sync_delay_ms);

@@ -68,11 +68,16 @@ fn handle_apply_tuning_preset(dir: &Path, payload: Option<Value>) -> Result<Valu
         preset: found.id.to_string(),
         preamp_db: found.preamp_db,
         bands_db: found.bands_db,
+        bands_10_db: found.bands_10_db,
         bass_db: found.bass_db,
         treble_db: found.treble_db,
         balance: current_bal,
         stereo_width: found.stereo_width,
         loudness: found.loudness,
+        subsonic_filter: found.subsonic_filter,
+        dialog_clarity: found.dialog_clarity,
+        warmth: found.warmth,
+        night_drc: found.night_drc,
     };
     let saved = settings::save_config(dir, cfg)?;
     multi_capture::notify_routing_changed(saved.clone());
@@ -185,6 +190,8 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
                 "pc_audio": pc_audio,
                 "microphones": mics,
                 "metronome_active": metronome,
+                "telemetry": crate::dsp_telemetry::snapshot(),
+                "ai_api_port": crate::ai_api::current_port(),
                 "default_latency_ms": latency::DIY_DEFAULT_LATENCY_MS,
                 "min_latency_ms": latency::DIY_MIN_LATENCY_MS,
             }))
@@ -204,6 +211,10 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
             let st = Value::Null;
             Ok(json!({ "pc_audio": st }))
         }
+        "get_telemetry" => Ok(json!({
+            "telemetry": crate::dsp_telemetry::snapshot(),
+            "ai_api_port": crate::ai_api::current_port(),
+        })),
         "pc_audio_set" => handle_pc_audio_set(&dir, payload),
         "set_eq" => {
             let raw = payload.ok_or_else(|| "missing eq payload".to_string())?;
