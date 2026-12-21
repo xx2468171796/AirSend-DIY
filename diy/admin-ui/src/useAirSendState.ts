@@ -103,29 +103,23 @@ export function useAirSendState() {
     [targetSoundbarIp],
   );
 
-  // 手机遥控器、机身按键和电脑都可能改变真实音量。
-  // 持续读取回音壁状态，让电脑滑块始终显示机身当前值。
+  // 仅在窗口重新获得焦点时同步一次回音壁机身音量，播放期间绝不后台定时轮询 8080，
+  // 避免 14 次串行 HTTP 请求周期性抢占回音壁嵌入式 CPU 导致播放断续/暂停。
   useEffect(() => {
     if (!targetSoundbarIp) return;
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const sb = await backend.getSoundbarStatus(targetSoundbarIp);
-        if (!cancelled && sb.reachable) {
-          setSoundbar(sb);
-          setFallbackVolumePct(Math.min(60, Math.max(0, sb.volume)));
-        }
-      } catch {
-        // 回音壁暂时离线时保留最后一次已知状态，下一轮继续尝试。
-      }
+    const onFocus = () => {
+      void backend
+        .getSoundbarStatus(targetSoundbarIp)
+        .then((sb) => {
+          if (sb.reachable) {
+            setSoundbar(sb);
+            setFallbackVolumePct(Math.min(60, Math.max(0, sb.volume)));
+          }
+        })
+        .catch(() => {});
     };
-    void poll();
-    // admin-ui-audit-ignore short-poll: 回音壁音量可被手机和机身按键改变，每 4 秒同步一次并避免高频请求冲击回音壁 CPU。
-    const timer = window.setInterval(() => void poll(), 4000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [targetSoundbarIp]);
 
   useEffect(() => {
