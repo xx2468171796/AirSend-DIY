@@ -259,8 +259,10 @@ fn send_chunk(
     eq: &mut crate::dsp_eq::RealtimeEqProcessor,
 ) -> bool {
     eq.process_in_place(&mut pcm, fmt.channels);
+    let (sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(pcm);
+    crate::local_sync::feed(&pc_pcm);
     !matches!(
-        sender.try_send(CapturedFrame::new(pcm, fmt.channels, fmt.sample_rate)),
+        sender.try_send(CapturedFrame::new(sb_pcm, fmt.channels, fmt.sample_rate)),
         Err(crossbeam_channel::TrySendError::Disconnected(_))
     )
 }
@@ -276,7 +278,12 @@ fn sync_desired_streams(
         if streams.contains_key(&key) || !running.load(Ordering::Relaxed) {
             continue;
         }
-        if let Some(info) = ProcInfo::open(key.pid) {
+        let opened = if key.exclude {
+            ProcInfo::open_any(key.pid)
+        } else {
+            ProcInfo::open(key.pid)
+        };
+        if let Some(info) = opened {
             if info.created == expected_created {
                 if let Ok(s) = ProcStream::open(key, info, fmt) {
                     streams.insert(key, s);

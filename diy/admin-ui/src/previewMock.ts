@@ -4,6 +4,7 @@ import type {
   Device,
   DiyRoutingConfig,
   LatencyPreset,
+  MicEndpointInfo,
   PcAudioState,
   RunningAudioApp,
   SoundbarCommandPayload,
@@ -43,90 +44,90 @@ export const PREVIEW_TUNING_PRESETS: TuningPresetInfo[] = [
   {
     id: "reference",
     label: "原声直通",
-    description: "5 段 0 dB 平直直通，还原母带原始混音",
+    description: "0 dB 全频平直无染直通，100% 还原母带原始混音",
     preamp_db: 0,
     bands_db: [0, 0, 0, 0, 0],
-    hw_bass: 0,
-    hw_treble: 0,
-    hw_loudness: false,
-    hw_postprocessing: true,
+    bass_db: 0,
+    treble_db: 0,
+    stereo_width: 100,
+    loudness: false,
   },
   {
     id: "hifi_music",
     label: "Hi-Fi 音乐",
-    description: "低频饱满弹性、人声温润、高频泛音通透（日常听歌首选）",
-    preamp_db: -1,
-    bands_db: [2.5, 1.5, 0.5, 1.5, 2.5],
-    hw_bass: 2,
-    hw_treble: 1.5,
-    hw_loudness: true,
-    hw_postprocessing: true,
+    description: "低频温暖Q弹、人声微甜贴耳、高频泛音通透（日常听歌首选）",
+    preamp_db: 0,
+    bands_db: [4.5, 2.5, 1.0, 2.5, 4.0],
+    bass_db: 3.0,
+    treble_db: 2.5,
+    stereo_width: 115,
+    loudness: true,
   },
   {
     id: "super_bass",
     label: "澎湃超重低音",
-    description: "大幅强化 60Hz 低音炮下潜与鼓点拳拳到肉冲击感",
-    preamp_db: -2.5,
-    bands_db: [6.5, 3.5, -0.5, 1, 1.5],
-    hw_bass: 6,
-    hw_treble: 1.5,
-    hw_loudness: true,
-    hw_postprocessing: true,
+    description: "强力激发 Q95K 无线低音炮 60–85Hz 胸腔震动感与鼓点冲击力",
+    preamp_db: -1.5,
+    bands_db: [9.0, 5.0, -1.0, 2.0, 3.0],
+    bass_db: 6.5,
+    treble_db: 2.0,
+    stereo_width: 120,
+    loudness: true,
   },
   {
     id: "vocal",
     label: "清澈人声",
-    description: "突出 910Hz–3.6kHz 人声结像与口型细节，收敛轰头低频",
-    preamp_db: -1,
-    bands_db: [-1.5, 0.5, 3.5, 2.5, 1.5],
-    hw_bass: 0,
-    hw_treble: 2,
-    hw_loudness: false,
-    hw_postprocessing: false,
+    description: "大幅削减轰头低频，显著拉近歌手口型结像、气息与吐字清晰度",
+    preamp_db: 0.5,
+    bands_db: [-4.5, -1.5, 5.0, 4.5, 2.5],
+    bass_db: -3.0,
+    treble_db: 3.0,
+    stereo_width: 95,
+    loudness: false,
   },
   {
     id: "cinema",
-    label: "杜比影院环绕",
-    description: "强化极低频氛围与高频空间定位，开启 Q95K 多声道环绕扩展",
-    preamp_db: -2,
-    bands_db: [5, 2, 1, 2.5, 3],
-    hw_bass: 5,
-    hw_treble: 3,
-    hw_loudness: true,
-    hw_postprocessing: true,
+    label: "杜比影院宽广声场",
+    description: "155% M/S 环绕声场扩展 + 深沉极低频氛围 + 清晰对白高频定位",
+    preamp_db: -1.0,
+    bands_db: [7.0, 3.0, 1.5, 3.5, 4.5],
+    bass_db: 5.0,
+    treble_db: 3.5,
+    stereo_width: 155,
+    loudness: true,
   },
   {
     id: "rock",
     label: "摇滚现场",
-    description: "经典 V 型曲线，强化底鼓贝斯与电吉他失真金属质感",
-    preamp_db: -2,
-    bands_db: [4.5, 2, -1, 3, 3.5],
-    hw_bass: 3.5,
-    hw_treble: 2.5,
-    hw_loudness: true,
-    hw_postprocessing: true,
+    description: "强烈 V 型曲线，底鼓贝斯凶猛有力、电吉他失真与镲片锋利明亮",
+    preamp_db: -1.0,
+    bands_db: [6.5, 3.0, -2.0, 4.5, 5.5],
+    bass_db: 4.5,
+    treble_db: 4.0,
+    stereo_width: 130,
+    loudness: true,
   },
   {
     id: "electronic",
     label: "电子 / ACG",
-    description: "极速瞬态重低音 + 14kHz 晶莹空气感高频延伸",
-    preamp_db: -2,
-    bands_db: [5.5, 1.5, 0, 2.5, 4],
-    hw_bass: 4.5,
-    hw_treble: 3,
-    hw_loudness: true,
-    hw_postprocessing: true,
+    description: "极速瞬态重低音 + 14kHz 晶莹空气感女声与合成器高频延伸",
+    preamp_db: -1.0,
+    bands_db: [7.5, 2.0, 0.5, 4.0, 6.5],
+    bass_db: 5.0,
+    treble_db: 4.5,
+    stereo_width: 140,
+    loudness: true,
   },
   {
     id: "night",
     label: "夜间防扰柔音",
-    description: "大幅削减穿墙低频震动，保留清晰中频对白与轻柔人声",
-    preamp_db: 0,
-    bands_db: [-6, -2.5, 2, 1, 0],
-    hw_bass: -5,
-    hw_treble: 0.5,
-    hw_loudness: true,
-    hw_postprocessing: false,
+    description: "强力滤除穿墙超低音震动 (-10dB)，保留柔和清晰的中频人声与对白",
+    preamp_db: 1.0,
+    bands_db: [-9.0, -4.5, 3.0, 2.0, -1.0],
+    bass_db: -7.0,
+    treble_db: 0.0,
+    stereo_width: 100,
+    loudness: false,
   },
 ];
 
@@ -146,17 +147,20 @@ export const previewState = {
       available: true,
     },
   ] as Device[],
-  activeStreams: [
-    { ip: "192.168.5.109", port: 7000, name: "TCL Q95K-4953" },
-  ] as StreamingInfo[],
+  activeStreams: [{ ip: "192.168.5.109", port: 7000, name: "TCL Q95K-4953" }] as StreamingInfo[],
   volume: 0.0631,
   latencyMs: 320,
   multiDevice: true,
   localBuffer: true,
+  metronomeActive: false,
+  microphones: [
+    { id: "mic-1", name: "麦克风 (XIBERIA K06S Wireless)", is_virtual: false },
+  ] as MicEndpointInfo[],
   pcAudio: {
     volume_pct: 42,
     muted: false,
     endpoint_id: "{0.0.0.00000000}.{763e4039-5bd3-49e9-8c33-2261a0daff37}",
+    endpoint_name: "Headphones (QCC3095-HIFI Audio)",
   } as PcAudioState,
   audioOptions: {
     device_id: "{0.0.0.00000000}.{763e4039-5bd3-49e9-8c33-2261a0daff37}",
@@ -180,14 +184,23 @@ export const previewState = {
     ultra_low_local_buffer: true,
     system_device_id: null,
     local_output: "sync",
-    sync_delay_ms: 100,
+    sync_delay_ms: 225,
+    auto_sync_track: true,
+    sync_offset_ms: -95,
+    sync_calibrated: true,
+    calibration_mic_id: "mic-1",
     saved_hw_volume: 20,
     allow_full_volume: false,
     software_eq: {
       enabled: true,
       preset: "hifi_music",
-      preamp_db: -1,
-      bands_db: [2.5, 1.5, 0.5, 1.5, 2.5],
+      preamp_db: 0,
+      bands_db: [4.5, 2.5, 1.0, 2.5, 4.0],
+      bass_db: 3.0,
+      treble_db: 2.5,
+      balance: 0,
+      stereo_width: 115,
+      loudness: true,
     },
   } as DiyRoutingConfig,
   runningApps: [
@@ -209,12 +222,6 @@ export const previewState = {
       path: "C:\\Program Files\\Tencent\\WeChat\\WeChat.exe",
       is_playing: false,
     },
-    {
-      exe_name: "potplayermini64.exe",
-      display_name: "PotPlayer",
-      path: "C:\\Program Files\\DAUM\\PotPlayer\\PotPlayerMini64.exe",
-      is_playing: false,
-    },
   ] as RunningAudioApp[],
   soundbar: {
     ip: "192.168.5.109",
@@ -224,9 +231,9 @@ export const previewState = {
     volume: 20,
     max_volume: 75,
     muted: false,
-    bass: 2.0,
-    treble: 1.5,
-    balance: 0.0,
+    bass: 0,
+    treble: 0,
+    balance: 0,
     loudness: true,
     eq_enabled: true,
     postprocessing: true,
@@ -243,31 +250,13 @@ export function applyPreviewSoundbarCommand(payload: SoundbarCommandPayload): So
       sb.power = payload.online ? "online" : "networkStandby";
       break;
     case "set_volume":
-      sb.volume = Math.max(0, Math.min(sb.max_volume, payload.volume));
+      sb.volume = Math.max(0, Math.min(100, payload.volume));
       break;
     case "step_volume":
-      sb.volume = Math.max(0, Math.min(sb.max_volume, sb.volume + payload.delta));
+      sb.volume = Math.max(0, Math.min(100, sb.volume + payload.delta));
       break;
     case "set_mute":
       sb.muted = payload.muted;
-      break;
-    case "set_bass":
-      sb.bass = payload.bass;
-      break;
-    case "set_treble":
-      sb.treble = payload.treble;
-      break;
-    case "set_balance":
-      sb.balance = payload.balance;
-      break;
-    case "set_loudness":
-      sb.loudness = payload.enabled;
-      break;
-    case "set_eq":
-      sb.eq_enabled = payload.enabled;
-      break;
-    case "set_postprocessing":
-      sb.postprocessing = payload.enabled;
       break;
     case "set_display_brightness":
       sb.display_brightness = payload.brightness;
@@ -278,7 +267,7 @@ export function applyPreviewSoundbarCommand(payload: SoundbarCommandPayload): So
     case "set_max_volume":
       sb.max_volume = payload.max_volume;
       break;
-    case "media_transport":
+    default:
       break;
   }
   previewState.soundbar = sb;

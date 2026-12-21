@@ -1,27 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  PREVIEW_PRESETS,
-  PREVIEW_TUNING_PRESETS,
-  applyPreviewSoundbarCommand,
-  previewState,
-} from "./previewMock";
+import { PREVIEW_PRESETS, PREVIEW_TUNING_PRESETS, applyPreviewSoundbarCommand, previewState } from "./previewMock";
 import type {
-  AudioEndpoint,
-  AudioOptions,
-  Device,
-  DiyRoutingConfig,
-  DiyState,
-  PcAudioState,
-  PersistedDevice,
-  ReceiverPreferences,
-  RunningAudioApp,
-  SessionStatus,
-  SoftwareEqConfig,
-  SoundbarCommandPayload,
-  SoundbarStatus,
-  StreamingInfo,
+  AudioEndpoint, AudioOptions, CalibrationReport, Device, DiyRoutingConfig, DiyState,
+  PcAudioState, PersistedDevice, ReceiverPreferences, RunningAudioApp, SessionStatus,
+  SoftwareEqConfig, SoundbarCommandPayload, SoundbarStatus, StreamingInfo,
 } from "./types";
 
 declare global {
@@ -253,9 +237,7 @@ export const backend = {
   },
 
   async getLastDevice(): Promise<PersistedDevice | null> {
-    if (!isTauriRuntime()) {
-      return { ip: "192.168.5.109", port: 7000, name: "TCL Q95K-4953" };
-    }
+    if (!isTauriRuntime()) return { ip: "192.168.5.109", port: 7000, name: "TCL Q95K-4953" };
     return invoke<PersistedDevice | null>("get_last_device");
   },
 
@@ -263,8 +245,7 @@ export const backend = {
     if (!isTauriRuntime()) {
       return {
         generation: 1,
-        mute_status:
-          previewState.diyConfig.local_output === "soundbar_only" ? "muted" : "inactive",
+        mute_status: previewState.diyConfig.local_output === "soundbar_only" ? "muted" : "inactive",
         group_mode: previewState.activeStreams.length > 1,
       };
     }
@@ -276,13 +257,10 @@ export const backend = {
       return JSON.stringify(
         {
           receiver: "TCL Q95K-4953 (192.168.5.109:7000)",
-          protocol: "AirPlay 2 Realtime (PT=96 ALAC 44.1kHz/16-bit/2ch, ChaCha20-Poly1305)",
-          timing: "NTP Wall-Clock Realtime Anchor (PT=84)",
           target_latency_ms: previewState.latencyMs,
-          output_mode: previewState.diyConfig.local_output,
+          sync_delay_ms: previewState.diyConfig.sync_delay_ms,
           eq_preset: previewState.diyConfig.software_eq.preset,
           encoder_underruns: 0,
-          send_errors: 0,
         },
         null,
         2,
@@ -299,6 +277,8 @@ export const backend = {
         latency_presets: PREVIEW_PRESETS,
         tuning_presets: PREVIEW_TUNING_PRESETS,
         pc_audio: { ...previewState.pcAudio },
+        microphones: [...previewState.microphones],
+        metronome_active: previewState.metronomeActive,
         default_latency_ms: 320,
         min_latency_ms: 250,
       };
@@ -384,35 +364,89 @@ export const backend = {
     return res.config;
   },
 
-  async applyTuningPreset(
-    preset: string,
-    ip?: string,
-  ): Promise<{ config: DiyRoutingConfig; soundbar: SoundbarStatus | null }> {
+  async applyTuningPreset(preset: string): Promise<{ config: DiyRoutingConfig }> {
     if (!isTauriRuntime()) {
       const found = PREVIEW_TUNING_PRESETS.find((p) => p.id === preset) ?? PREVIEW_TUNING_PRESETS[0]!;
       previewState.diyConfig = {
         ...previewState.diyConfig,
         software_eq: {
+          ...previewState.diyConfig.software_eq,
           enabled: true,
           preset: found.id,
           preamp_db: found.preamp_db,
           bands_db: [...found.bands_db] as [number, number, number, number, number],
+          bass_db: found.bass_db,
+          treble_db: found.treble_db,
+          stereo_width: found.stereo_width,
+          loudness: found.loudness,
         },
       };
-      previewState.soundbar = {
-        ...previewState.soundbar,
-        bass: found.hw_bass,
-        treble: found.hw_treble,
-        loudness: found.hw_loudness,
-        postprocessing: found.hw_postprocessing,
-        eq_enabled: true,
-      };
-      return { config: { ...previewState.diyConfig }, soundbar: { ...previewState.soundbar } };
+      return { config: { ...previewState.diyConfig } };
     }
-    return invoke<{ config: DiyRoutingConfig; soundbar: SoundbarStatus | null }>("diy_dispatch", {
+    return invoke<{ config: DiyRoutingConfig }>("diy_dispatch", {
       action: "apply_tuning_preset",
-      payload: { preset, ip: ip ?? null },
+      payload: { preset },
     });
+  },
+
+  async setSyncDelay(args: {
+    sync_delay_ms?: number;
+    airplay_latency_ms?: number;
+    auto_sync_track?: boolean;
+    calibration_mic_id?: string | null;
+  }): Promise<DiyRoutingConfig> {
+    if (!isTauriRuntime()) {
+      if (typeof args.sync_delay_ms === "number") previewState.diyConfig.sync_delay_ms = args.sync_delay_ms;
+      if (typeof args.auto_sync_track === "boolean") previewState.diyConfig.auto_sync_track = args.auto_sync_track;
+      if (args.calibration_mic_id !== undefined) previewState.diyConfig.calibration_mic_id = args.calibration_mic_id;
+      return { ...previewState.diyConfig };
+    }
+    const res = await invoke<{ config: DiyRoutingConfig }>("diy_dispatch", {
+      action: "set_sync_delay",
+      payload: args,
+    });
+    return res.config;
+  },
+
+  async autoCalibrateSync(args: {
+    mic_id?: string | null;
+    airplay_latency_ms?: number;
+  }): Promise<{ config: DiyRoutingConfig; report: CalibrationReport }> {
+    if (!isTauriRuntime()) {
+      const report: CalibrationReport = {
+        method: "mic_acoustic",
+        sync_delay_ms: 228,
+        sync_offset_ms: -92,
+        pc_latency_ms: 138,
+        soundbar_latency_ms: 366,
+        snr: 14.8,
+        mic_name: "麦克风 (XIBERIA K06S Wireless)",
+        message: "麦克风实测声学校准成功（本机 138 ms，回音壁 366 ms，自动对齐补偿 228 ms）",
+      };
+      previewState.diyConfig = {
+        ...previewState.diyConfig,
+        local_output: "sync",
+        sync_delay_ms: 228,
+        sync_calibrated: true,
+      };
+      return { config: { ...previewState.diyConfig }, report };
+    }
+    return invoke<{ config: DiyRoutingConfig; report: CalibrationReport }>("diy_dispatch", {
+      action: "auto_calibrate_sync",
+      payload: args,
+    });
+  },
+
+  async toggleSyncMetronome(enabled: boolean): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      previewState.metronomeActive = enabled;
+      return enabled;
+    }
+    const res = await invoke<{ metronome_active: boolean }>("diy_dispatch", {
+      action: "toggle_sync_metronome",
+      payload: { enabled },
+    });
+    return res.metronome_active;
   },
 
   async getSoundbarStatus(ip?: string): Promise<SoundbarStatus> {
@@ -433,26 +467,14 @@ export const backend = {
 };
 
 export const desktopWindow = {
-  async isMaximized(): Promise<boolean> {
-    if (!isTauriRuntime()) return false;
-    return getCurrentWindow().isMaximized();
-  },
-  async minimize(): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await getCurrentWindow().minimize();
-  },
-  async toggleMaximize(): Promise<boolean> {
+  isMaximized: async (): Promise<boolean> => (isTauriRuntime() ? getCurrentWindow().isMaximized() : false),
+  minimize: async (): Promise<void> => { if (isTauriRuntime()) await getCurrentWindow().minimize(); },
+  toggleMaximize: async (): Promise<boolean> => {
     if (!isTauriRuntime()) return false;
     const win = getCurrentWindow();
     await win.toggleMaximize();
     return win.isMaximized();
   },
-  async hideToTray(): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await getCurrentWindow().hide();
-  },
-  async startDragging(): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await getCurrentWindow().startDragging();
-  },
+  hideToTray: async (): Promise<void> => { if (isTauriRuntime()) await getCurrentWindow().hide(); },
+  startDragging: async (): Promise<void> => { if (isTauriRuntime()) await getCurrentWindow().startDragging(); },
 };

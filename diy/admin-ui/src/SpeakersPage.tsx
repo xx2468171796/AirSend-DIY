@@ -13,7 +13,7 @@ import {
 import { DualVolumeMasterPanel } from "./DualVolumeMasterPanel";
 import { GroupStreamDialog, ManualDeviceDialog } from "./SpeakerDialogs";
 import {
-  primaryIpOf, type Device, type DeviceKind, type DiyRoutingConfig,
+  primaryIpOf, type CalibrationReport, type Device, type DeviceKind, type DiyRoutingConfig,
   type LocalOutput, type PcAudioState, type RoutingMode,
   type SoundbarStatus, type StreamingInfo, type TuningPresetInfo,
 } from "./types";
@@ -46,6 +46,9 @@ export interface SpeakersPageProps {
   routing: DiyRoutingConfig;
   tuningPresets: TuningPresetInfo[];
   soundbar: SoundbarStatus | undefined;
+  calibrating: boolean;
+  metronomeActive: boolean;
+  lastCalibration: CalibrationReport | null;
   liveState: Freshness;
   liveTime: number | null;
   streamError: string | null;
@@ -54,16 +57,18 @@ export interface SpeakersPageProps {
   onConnect: (device: Device) => Promise<void>;
   onDisconnect: (device: Device) => Promise<void>;
   onStopAll: () => Promise<void>;
-  onVolumePreview: (pct: number) => void;
+  onVolumeDrag: (pct: number) => void;
   onVolumeCommit: (pct: number) => Promise<void>;
   onSoundbarMuteChange: (muted: boolean) => Promise<void>;
-  onPcVolumePreview: (pct: number) => void;
+  onPcVolumeDrag: (pct: number) => void;
   onPcVolumeCommit: (pct: number) => Promise<void>;
   onPcMuteChange: (muted: boolean) => Promise<void>;
   onLocalOutputChange: (output: LocalOutput) => Promise<void>;
+  onSyncDelayDrag: (ms: number) => void;
+  onSyncDelayCommit: (ms: number) => Promise<void>;
+  onAutoCalibrate: () => Promise<void>;
+  onToggleMetronome: (enabled: boolean) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
-  onMultiDeviceChange: (enabled: boolean) => Promise<void>;
-  onAutoReconnectChange: (enabled: boolean) => Promise<void>;
   onQuickRoutingChange: (mode: RoutingMode, ensureExe?: string) => Promise<void>;
   onAddManualDevice: (ip: string, port: number | null, name: string | null) => Promise<void>;
   onStartGroup: (firstId: string, secondId: string) => Promise<void>;
@@ -154,21 +159,21 @@ export function SpeakersPage(props: SpeakersPageProps) {
       title: "局域网地址",
       width: 185,
       render: (d) => (
-        <CopyableValue
-          variant="inline"
-          value={`${primaryIpOf(d)}:${d.port}`}
-          label={`${d.name} 的地址`}
-        />
+        <CopyableValue variant="inline" value={`${primaryIpOf(d)}:${d.port}`} label={`${d.name} 的地址`} />
       ),
     },
     {
       key: "protocol",
-      title: "链路与输出模式",
-      width: 220,
+      title: "链路与同步状态",
+      width: 230,
       render: (d) => (
         <CellText
           primary={d.supports_airplay2 ? "AirPlay 2 · 44.1kHz ALAC 无损" : "RAOP · 一代兼容"}
-          secondary={`${props.localOutput === "sync" ? "电脑 + 回音壁同播" : "回音壁独播"} · ${props.latencyMs} ms`}
+          secondary={
+            props.localOutput === "sync"
+              ? `双端同步 (+${props.routing.sync_delay_ms}ms) · 缓冲 ${props.latencyMs}ms`
+              : `回音壁独播 · 缓冲 ${props.latencyMs}ms`
+          }
         />
       ),
     },
@@ -201,7 +206,7 @@ export function SpeakersPage(props: SpeakersPageProps) {
                   },
               {
                 key: "soundbar",
-                label: "遥控与调音台",
+                label: "调音与校准",
                 icon: <SlidersHorizontal />,
                 onSelect: () => props.onNavigate("soundbar"),
               },
@@ -226,7 +231,7 @@ export function SpeakersPage(props: SpeakersPageProps) {
     <>
       <PageHeader
         title="无线音箱与推流总控"
-        description="支持电脑与 TCL Q95K 回音壁同时发声或独立静音、单独只播放指定软件（如 QQ 音乐）、双端音量独立直控与 8 种专业调音模式实时切换。"
+        description="支持电脑与 TCL Q95K 回音壁毫秒级对齐同步发声（内置一键麦克风自动声学校准）、单独只播放指定软件、双端音量实时拖动直控与 8 大 64 位母带调音模式。"
         actions={
           <>
             <LiveStatus state={props.liveState} dataTime={props.liveTime} />
@@ -266,19 +271,21 @@ export function SpeakersPage(props: SpeakersPageProps) {
       <PageBody>
         <MetricGrid>
           <MetricCard
-            title="当前出声设备"
+            title="当前出声与同步"
             icon={Speaker}
             value={
               !streaming
                 ? "仅电脑本机"
                 : props.localOutput === "sync"
-                  ? "电脑 + 回音壁同播"
+                  ? "电脑 + 回音壁同步"
                   : (primaryStream?.name ?? "仅回音壁")
             }
             note={
-              streaming && primaryStream
-                ? `${primaryStream.ip}:${primaryStream.port} · ${props.latencyMs} ms 无损直推`
-                : `已发现 ${props.devices.length} 台局域网设备`
+              streaming && props.localOutput === "sync"
+                ? `本机精准延迟 +${props.routing.sync_delay_ms} ms 对齐回音壁`
+                : streaming && primaryStream
+                  ? `${primaryStream.ip}:${primaryStream.port} · ${props.latencyMs} ms`
+                  : `已发现 ${props.devices.length} 台局域网设备`
             }
           />
           <MetricCard
@@ -289,7 +296,7 @@ export function SpeakersPage(props: SpeakersPageProps) {
             note={
               props.soundbar?.muted
                 ? "回音壁已静音 · 自动记忆音量"
-                : `默认 20% 记忆保护（上限 ${volMax}%）`
+                : `拖动实时生效 · 记忆保护（上限 ${volMax}%）`
             }
           />
           <MetricCard
@@ -300,13 +307,13 @@ export function SpeakersPage(props: SpeakersPageProps) {
             note={props.pcAudio.muted ? "本机声卡已静音" : "本机声卡正常发声"}
           />
           <MetricCard
-            title="音源与调音模式"
+            title="音源与实时调音"
             icon={Radio}
             value={ROUTING_LABELS[props.routing.mode]}
             note={
               props.routing.mode === "selected_apps"
                 ? `独播：${selectedAppsSummary} · ${activePresetLabel}`
-                : `调音：${activePresetLabel}`
+                : `64位调音：${activePresetLabel}`
             }
           />
         </MetricGrid>
@@ -352,13 +359,20 @@ export function SpeakersPage(props: SpeakersPageProps) {
           routing={props.routing}
           tuningPresets={props.tuningPresets}
           soundbar={props.soundbar}
+          calibrating={props.calibrating}
+          metronomeActive={props.metronomeActive}
+          lastCalibration={props.lastCalibration}
           onOutputSwitch={handleOutputSwitch}
-          onVolumePreview={props.onVolumePreview}
+          onVolumeDrag={props.onVolumeDrag}
           onVolumeCommit={props.onVolumeCommit}
           onSoundbarMuteChange={props.onSoundbarMuteChange}
-          onPcVolumePreview={props.onPcVolumePreview}
+          onPcVolumeDrag={props.onPcVolumeDrag}
           onPcVolumeCommit={props.onPcVolumeCommit}
           onPcMuteChange={props.onPcMuteChange}
+          onSyncDelayDrag={props.onSyncDelayDrag}
+          onSyncDelayCommit={props.onSyncDelayCommit}
+          onAutoCalibrate={props.onAutoCalibrate}
+          onToggleMetronome={props.onToggleMetronome}
           onQuickRoutingChange={props.onQuickRoutingChange}
           onApplyTuningPreset={props.onApplyTuningPreset}
           onNavigate={props.onNavigate}

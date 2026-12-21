@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import {
   Button,
@@ -9,71 +9,73 @@ import {
   Slider,
   Switch,
 } from "@ankotti/admin-ui";
-import type {
-  SoftwareEqConfig,
-  SoundbarCommandPayload,
-  SoundbarStatus,
-  TuningPresetInfo,
-} from "./types";
+import type { SoftwareEqConfig, TuningPresetInfo } from "./types";
 
 const BAND_META: readonly { label: string; hint: string }[] = [
-  { label: "60 Hz 超重低音下潜", hint: "控制大鼓极低频冲击力与无线低音炮下潜深度" },
-  { label: "230 Hz 中低频饱满度", hint: "控制大提琴、男声胸腔共鸣与整体温暖厚实度" },
-  { label: "910 Hz 人声核心结像", hint: "控制歌手口型位置远近与主奏乐器密度" },
-  { label: "3.6 kHz 乐器明亮度", hint: "控制吉他拨弦、钢琴泛音与齿音清晰度" },
-  { label: "14 kHz 空气感超高频", hint: "控制空间通透感、镲片光泽与高频延展" },
+  { label: "60 Hz 超重低音极低频", hint: "控制无线低音炮下潜深度与大鼓空气震动感" },
+  { label: "230 Hz 中低频温暖度", hint: "控制男声胸腔共鸣、大提琴与贝斯厚实度" },
+  { label: "910 Hz 人声核心结像", hint: "控制歌手站位远近、人声饱满度与主奏乐器密度" },
+  { label: "3.6 kHz 吐字与乐器明亮度", hint: "控制唇齿细节、吉他拨弦与钢琴清脆泛音" },
+  { label: "14 kHz 空气感超高频", hint: "控制空间通透感、镲片光泽与女声丝滑延伸" },
 ];
 
 export function SoundbarEqSection(props: {
-  sb: SoundbarStatus | undefined;
   busy: boolean;
   softwareEq: SoftwareEqConfig;
   tuningPresets: TuningPresetInfo[];
-  bassDraft: number;
-  trebleDraft: number;
-  balanceDraft: number;
-  onBassChange: (val: number) => void;
-  onTrebleChange: (val: number) => void;
-  onBalanceChange: (val: number) => void;
   onSaveSoftwareEq: (next: SoftwareEqConfig) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
-  onRunCmd: (cmd: SoundbarCommandPayload, toast?: string) => Promise<void>;
 }) {
-  const { sb, busy, softwareEq } = props;
-  const [preampDraft, setPreampDraft] = useState(softwareEq.preamp_db);
-  const [bandsDraft, setBandsDraft] = useState<[number, number, number, number, number]>(
-    softwareEq.bands_db,
-  );
+  const { busy, softwareEq } = props;
+  const [draft, setDraft] = useState<SoftwareEqConfig>(softwareEq);
+  const dragTickRef = useRef(0);
 
   useEffect(() => {
-    setPreampDraft(softwareEq.preamp_db);
-    setBandsDraft(softwareEq.bands_db);
-  }, [softwareEq.preamp_db, softwareEq.bands_db]);
+    setDraft(softwareEq);
+  }, [softwareEq]);
 
-  const commitBand = (idx: number, val: number) => {
-    const nextBands = [...bandsDraft] as [number, number, number, number, number];
-    nextBands[idx] = val;
-    setBandsDraft(nextBands);
-    void props.onSaveSoftwareEq({
-      ...softwareEq,
-      enabled: true,
-      preset: "custom",
-      preamp_db: preampDraft,
-      bands_db: nextBands,
-    });
+  const pushThrottled = (next: SoftwareEqConfig, force = false) => {
+    setDraft(next);
+    const now = Date.now();
+    if (force || now - dragTickRef.current >= 60) {
+      dragTickRef.current = now;
+      void props.onSaveSoftwareEq(next);
+    }
   };
 
-  const previewBand = (idx: number, val: number) => {
-    const nextBands = [...bandsDraft] as [number, number, number, number, number];
+  const updateField = <K extends keyof SoftwareEqConfig>(
+    key: K,
+    val: SoftwareEqConfig[K],
+    force = false,
+  ) => {
+    const next: SoftwareEqConfig = {
+      ...draft,
+      enabled: key === "enabled" ? Boolean(val) : true,
+      preset: key === "enabled" ? draft.preset : "custom",
+      [key]: val,
+    };
+    pushThrottled(next, force);
+  };
+
+  const updateBand = (idx: number, val: number, force = false) => {
+    const nextBands = [...draft.bands_db] as [number, number, number, number, number];
     nextBands[idx] = val;
-    setBandsDraft(nextBands);
+    pushThrottled(
+      {
+        ...draft,
+        enabled: true,
+        preset: "custom",
+        bands_db: nextBands,
+      },
+      force,
+    );
   };
 
   return (
     <>
       <Panel
-        title="8 大全能调音模式与 5 段实时数字均衡器 (44.1kHz Biquad DSP)"
-        description="点击任意调音模式即可一键同步调整电脑端 5 段数字均衡曲线与 TCL Q95K 硬件低音炮/高音/环绕参数；拖动下方频段滑块可零延迟自定义音色。"
+        title="8 大全能声学调音模式（64 位实时母带 DSP · 电脑与回音壁同步生效）"
+        description="绕过 TCL Q95K 固件被锁死的 8080 音调空节点，由本机 44.1kHz 64-bit 双精度 Biquad + M/S 声场扩展 + 软限幅防破音引擎实时渲染，点选即刻明显变音！"
         actions={
           <Button
             size="sm"
@@ -87,12 +89,12 @@ export function SoundbarEqSection(props: {
         }
       >
         <FormSection>
-          <FormField label="一键声学调音模式" htmlFor="tuning-preset-tiles" full>
+          <FormField label="点击即刻切换调音风格" htmlFor="tuning-preset-tiles" full>
             <ChoiceTiles
               id="tuning-preset-tiles"
-              label="一键声学调音模式"
+              label="点击即刻切换调音风格"
               columns={4}
-              value={softwareEq.preset === "custom" ? "hifi_music" : softwareEq.preset}
+              value={draft.preset === "custom" ? "hifi_music" : draft.preset}
               onValueChange={(id) => void props.onApplyTuningPreset(id)}
               options={props.tuningPresets.map((p) => ({
                 value: p.id,
@@ -103,43 +105,135 @@ export function SoundbarEqSection(props: {
           </FormField>
 
           <FormField
-            label="5 段实时数字均衡器总开关"
+            label="实时数字调音总开关"
             htmlFor="sw-eq-enabled"
-            hint="关闭后 PCM 音频帧 100% 比特级无损旁路直通"
+            hint="关闭后 PCM 音频帧 100% 比特级无损旁路直通，可随时开关对比调音前后听感"
           >
             <Switch
               id="sw-eq-enabled"
-              checked={softwareEq.enabled}
-              onCheckedChange={(enabled) =>
-                void props.onSaveSoftwareEq({ ...softwareEq, enabled })
-              }
+              checked={draft.enabled}
+              onCheckedChange={(enabled) => updateField("enabled", enabled, true)}
             />
           </FormField>
 
           <FormField
-            label="前置防破音增益 (Preamp)"
+            label="中小音量等响度动态补偿 (Loudness)"
+            htmlFor="sw-eq-loudness"
+            hint="在 15%–25% 日常音量下自动补偿人耳对超低频 (+3.5dB) 与极高频 (+2.5dB) 的敏感度衰减"
+          >
+            <Switch
+              id="sw-eq-loudness"
+              checked={draft.loudness}
+              disabled={!draft.enabled}
+              onCheckedChange={(loudness) => updateField("loudness", loudness, true)}
+            />
+          </FormField>
+
+          <FormField
+            label="低音炮重击增益 (90 Hz Sub-Bass Punch)"
+            htmlFor="sw-bass-punch"
+            hint="拖动即刻改变无线低音炮锤击力度 (-12 ~ +12 dB，内置软限幅绝不破音)"
+          >
+            <Slider
+              id="sw-bass-punch"
+              label="低音炮重击增益"
+              min={-12}
+              max={12}
+              step={0.5}
+              unit=" dB"
+              withInput
+              disabled={!draft.enabled}
+              value={draft.bass_db}
+              onChange={(v) => updateField("bass_db", v, false)}
+              onCommit={(v) => updateField("bass_db", v, true)}
+            />
+          </FormField>
+
+          <FormField
+            label="高音清脆通透增益 (6.5 kHz Brilliance)"
+            htmlFor="sw-treble-shelf"
+            hint="拖动即刻提升人声泛音、弦乐光泽度与空气解析力 (-12 ~ +12 dB)"
+          >
+            <Slider
+              id="sw-treble-shelf"
+              label="高音清脆通透增益"
+              min={-12}
+              max={12}
+              step={0.5}
+              unit=" dB"
+              withInput
+              disabled={!draft.enabled}
+              value={draft.treble_db}
+              onChange={(v) => updateField("treble_db", v, false)}
+              onCommit={(v) => updateField("treble_db", v, true)}
+            />
+          </FormField>
+
+          <FormField
+            label="M/S 环绕立体声场宽度 (50%–200%)"
+            htmlFor="sw-stereo-width"
+            hint="100% 为原始声场；调至 135%–160% 可显著拓宽回音壁左右环绕包围感"
+          >
+            <Slider
+              id="sw-stereo-width"
+              label="环绕立体声场宽度"
+              min={50}
+              max={200}
+              step={5}
+              unit="%"
+              withInput
+              disabled={!draft.enabled}
+              value={draft.stereo_width}
+              onChange={(v) => updateField("stereo_width", v, false)}
+              onCommit={(v) => updateField("stereo_width", v, true)}
+            />
+          </FormField>
+
+          <FormField
+            label="左右声道平衡 (Balance)"
+            htmlFor="sw-balance"
+            hint="0 为居中对称，负值偏左声道，正值偏右声道"
+          >
+            <Slider
+              id="sw-balance"
+              label="左右声道平衡"
+              min={-10}
+              max={10}
+              step={0.5}
+              unit=" dB"
+              withInput
+              disabled={!draft.enabled}
+              value={draft.balance}
+              onChange={(v) => updateField("balance", v, false)}
+              onCommit={(v) => updateField("balance", v, true)}
+            />
+          </FormField>
+        </FormSection>
+      </Panel>
+
+      <Panel
+        title="5 段精细参量均衡器 (Graphic / Parametric EQ) 与前置增益"
+        description="拖动任意频段滑块在移动过程中即刻实时改变音色曲线（步进 0.5 dB）。"
+      >
+        <FormSection>
+          <FormField
+            label="前置总增益 (Preamp)"
             htmlFor="sw-eq-preamp"
-            hint="大幅提升低频时建议设为 -2 dB 防止大动态音乐数字削波失真"
+            hint="整体微调数字输出响度 (-12 ~ +6 dB)"
+            full
           >
             <Slider
               id="sw-eq-preamp"
-              label="前置防破音增益"
+              label="前置总增益"
               min={-12}
               max={6}
               step={0.5}
               unit=" dB"
               withInput
-              disabled={!softwareEq.enabled}
-              value={preampDraft}
-              onChange={setPreampDraft}
-              onCommit={(val) =>
-                void props.onSaveSoftwareEq({
-                  ...softwareEq,
-                  preset: "custom",
-                  preamp_db: val,
-                  bands_db: bandsDraft,
-                })
-              }
+              disabled={!draft.enabled}
+              value={draft.preamp_db}
+              onChange={(v) => updateField("preamp_db", v, false)}
+              onCommit={(v) => updateField("preamp_db", v, true)}
             />
           </FormField>
 
@@ -158,116 +252,13 @@ export function SoundbarEqSection(props: {
                 step={0.5}
                 unit=" dB"
                 withInput
-                disabled={!softwareEq.enabled}
-                value={bandsDraft[idx] ?? 0}
-                onChange={(v) => previewBand(idx, v)}
-                onCommit={(v) => commitBand(idx, v)}
+                disabled={!draft.enabled}
+                value={draft.bands_db[idx] ?? 0}
+                onChange={(v) => updateBand(idx, v, false)}
+                onCommit={(v) => updateBand(idx, v, true)}
               />
             </FormField>
           ))}
-        </FormSection>
-      </Panel>
-
-      <Panel
-        title="TCL Q95K 功放内置硬件 DSP 独立精调"
-        description="通过局域网 8080 StreamSDK 直接驱动回音壁机身物理低音炮、高音号角、声道平衡与 9.1.4 环绕后处理。"
-      >
-        <FormSection>
-          <FormField
-            label="硬件低音炮增益 (Bass)"
-            htmlFor="sb-bass"
-            hint="直接控制 Q95K 独立无线低音炮功放电平 (-10 ~ +10 dB)"
-          >
-            <Slider
-              id="sb-bass"
-              label="硬件低音炮增益"
-              min={-10}
-              max={10}
-              step={0.5}
-              unit=" dB"
-              withInput
-              disabled={!sb?.reachable}
-              value={props.bassDraft}
-              onChange={props.onBassChange}
-              onCommit={(v) => void props.onRunCmd({ cmd: "set_bass", bass: v })}
-            />
-          </FormField>
-          <FormField
-            label="硬件高音增益 (Treble)"
-            htmlFor="sb-treble"
-            hint="直接控制 Q95K 高音单元增益 (-10 ~ +10 dB)"
-          >
-            <Slider
-              id="sb-treble"
-              label="硬件高音增益"
-              min={-10}
-              max={10}
-              step={0.5}
-              unit=" dB"
-              withInput
-              disabled={!sb?.reachable}
-              value={props.trebleDraft}
-              onChange={props.onTrebleChange}
-              onCommit={(v) => void props.onRunCmd({ cmd: "set_treble", treble: v })}
-            />
-          </FormField>
-          <FormField
-            label="左右声道平衡 (Balance)"
-            htmlFor="sb-balance"
-            hint="0 为居中对称，负值偏左，正值偏右"
-          >
-            <Slider
-              id="sb-balance"
-              label="左右声道平衡"
-              min={-10}
-              max={10}
-              step={0.5}
-              unit=" dB"
-              withInput
-              disabled={!sb?.reachable}
-              value={props.balanceDraft}
-              onChange={props.onBalanceChange}
-              onCommit={(v) => void props.onRunCmd({ cmd: "set_balance", balance: v })}
-            />
-          </FormField>
-          <FormField
-            label="等响度动态补偿 (Loudness)"
-            htmlFor="sb-loudness"
-            hint="20% 等中小音量听歌时自动补偿人耳对超低频与高频的听感衰减"
-          >
-            <Switch
-              id="sb-loudness"
-              checked={Boolean(sb?.loudness)}
-              disabled={!sb?.reachable || busy}
-              onCheckedChange={(enabled) => void props.onRunCmd({ cmd: "set_loudness", enabled })}
-            />
-          </FormField>
-          <FormField
-            label="硬件均衡器总开关 (Hardware EQ)"
-            htmlFor="sb-eq"
-            hint="控制回音壁机身 DSP 高低音增益是否生效"
-          >
-            <Switch
-              id="sb-eq"
-              checked={Boolean(sb?.eq_enabled)}
-              disabled={!sb?.reachable || busy}
-              onCheckedChange={(enabled) => void props.onRunCmd({ cmd: "set_eq", enabled })}
-            />
-          </FormField>
-          <FormField
-            label="9.1.4 空间环绕声场后处理 (Postprocessing)"
-            htmlFor="sb-postproc"
-            hint="开启后激活天空声道与无线后环绕立体声场扩展"
-          >
-            <Switch
-              id="sb-postproc"
-              checked={Boolean(sb?.postprocessing)}
-              disabled={!sb?.reachable || busy}
-              onCheckedChange={(enabled) =>
-                void props.onRunCmd({ cmd: "set_postprocessing", enabled })
-              }
-            />
-          </FormField>
         </FormSection>
       </Panel>
     </>

@@ -1,5 +1,12 @@
 import { backend } from "./ipc";
-import { groupDevices, routesFor, type Device, type DiyRoutingConfig, type StreamingInfo } from "./types";
+import {
+  groupDevices,
+  routesFor,
+  type Device,
+  type DiyRoutingConfig,
+  type SoundbarStatus,
+  type StreamingInfo,
+} from "./types";
 
 export const DEFAULT_ROUTING: DiyRoutingConfig = {
   mode: "system_all",
@@ -11,7 +18,11 @@ export const DEFAULT_ROUTING: DiyRoutingConfig = {
   ultra_low_local_buffer: true,
   system_device_id: null,
   local_output: "soundbar_only",
-  sync_delay_ms: 100,
+  sync_delay_ms: 225,
+  auto_sync_track: true,
+  sync_offset_ms: -95,
+  sync_calibrated: false,
+  calibration_mic_id: null,
   saved_hw_volume: 20,
   allow_full_volume: false,
   software_eq: {
@@ -19,6 +30,11 @@ export const DEFAULT_ROUTING: DiyRoutingConfig = {
     preset: "reference",
     preamp_db: 0,
     bands_db: [0, 0, 0, 0, 0],
+    bass_db: 0,
+    treble_db: 0,
+    balance: 0,
+    stereo_width: 100,
+    loudness: false,
   },
 };
 
@@ -28,6 +44,50 @@ export function airplayScalarForHwVol(pct: number, allowFull = false): number {
   if (clamped <= 0) return 0;
   const db = -30 * (1 - clamped / 100);
   return Math.min(1, Math.max(0.001, Math.pow(10, db / 20)));
+}
+
+export function pushLiveSoundbarVolume(opts: {
+  pct: number;
+  allowFull: boolean;
+  streaming: boolean;
+  reachable: boolean;
+  targetIp?: string;
+  onSoundbar: (sb: SoundbarStatus) => void;
+}): void {
+  const cap = opts.allowFull ? 100 : 60;
+  const clamped = Math.max(0, Math.min(cap, opts.pct));
+  const scalar = airplayScalarForHwVol(clamped, opts.allowFull);
+  void backend.setStreamVolume(scalar, opts.streaming).catch(() => {});
+  if (opts.reachable || opts.targetIp) {
+    void backend
+      .sendSoundbarCommand({ cmd: "set_volume", volume: clamped, ip: opts.targetIp })
+      .then(opts.onSoundbar)
+      .catch(() => {});
+  }
+}
+
+export async function commitSoundbarVolume(opts: {
+  pct: number;
+  routing: DiyRoutingConfig;
+  streaming: boolean;
+  reachable: boolean;
+  targetIp?: string;
+  onSoundbar: (sb: SoundbarStatus) => void;
+}): Promise<{ clamped: number; saved: DiyRoutingConfig }> {
+  const cap = opts.routing.allow_full_volume ? 100 : 60;
+  const clamped = Math.max(0, Math.min(cap, opts.pct));
+  const scalar = airplayScalarForHwVol(clamped, opts.routing.allow_full_volume);
+  await backend.setStreamVolume(scalar, opts.streaming).catch(() => {});
+  if (opts.reachable || opts.targetIp) {
+    const sb = await backend.sendSoundbarCommand({
+      cmd: "set_volume",
+      volume: clamped,
+      ip: opts.targetIp,
+    });
+    opts.onSoundbar(sb);
+  }
+  const saved = await backend.saveRouting({ ...opts.routing, saved_hw_volume: clamped });
+  return { clamped, saved };
 }
 
 export async function tryReconnectRememberedDevice(opts: {

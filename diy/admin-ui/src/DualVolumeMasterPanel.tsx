@@ -1,6 +1,7 @@
-import { AppWindow, SlidersHorizontal } from "lucide-react";
+import { AppWindow, SlidersHorizontal, Sparkles } from "lucide-react";
 import {
   Button,
+  ButtonGroup,
   Choice,
   FormField,
   FormSection,
@@ -10,6 +11,7 @@ import {
   Switch,
 } from "@ankotti/admin-ui";
 import type {
+  CalibrationReport,
   DiyRoutingConfig,
   LocalOutput,
   PcAudioState,
@@ -27,13 +29,20 @@ export function DualVolumeMasterPanel(props: {
   routing: DiyRoutingConfig;
   tuningPresets: TuningPresetInfo[];
   soundbar: SoundbarStatus | undefined;
+  calibrating: boolean;
+  metronomeActive: boolean;
+  lastCalibration: CalibrationReport | null;
   onOutputSwitch: (val: string) => Promise<void>;
-  onVolumePreview: (pct: number) => void;
+  onVolumeDrag: (pct: number) => void;
   onVolumeCommit: (pct: number) => Promise<void>;
   onSoundbarMuteChange: (muted: boolean) => Promise<void>;
-  onPcVolumePreview: (pct: number) => void;
+  onPcVolumeDrag: (pct: number) => void;
   onPcVolumeCommit: (pct: number) => Promise<void>;
   onPcMuteChange: (muted: boolean) => Promise<void>;
+  onSyncDelayDrag: (ms: number) => void;
+  onSyncDelayCommit: (ms: number) => Promise<void>;
+  onAutoCalibrate: () => Promise<void>;
+  onToggleMetronome: (enabled: boolean) => Promise<void>;
   onQuickRoutingChange: (mode: RoutingMode) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
   onNavigate: (tabId: string) => void;
@@ -49,26 +58,40 @@ export function DualVolumeMasterPanel(props: {
 
   return (
     <Panel
-      title="双端出声、双音量与调音快捷总控"
-      description="所有开关与滑块在播放途中均零断连即时生效；点击右上角可打开完整 5 段数字均衡器与 Q95K 功放遥控台。"
+      title="双端同步出声、实时双音量与一键自动校准总控"
+      description="拖动任意滑块在移动过程中即实时生效（RTSP + 8080 双通道同步驱动）；开启「电脑 + 回音壁 同时播放」时自动消除双端回声并对齐毫秒级延迟。"
       actions={
         <>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!props.streaming || props.calibrating}
+            disabledReason={!props.streaming ? "请先连接回音壁开始推流后再执行自动声学校准" : undefined}
+            onClick={() => void props.onAutoCalibrate()}
+          >
+            <Sparkles />
+            {props.calibrating ? "正在发射扫频自动校准…" : "一键自动声学校准"}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => props.onNavigate("routing")}>
             <AppWindow />
-            选择单独播放的软件 ({props.routing.selected_apps.length})
+            选择播放软件 ({props.routing.selected_apps.length})
           </Button>
           <Button size="sm" onClick={() => props.onNavigate("soundbar")}>
             <SlidersHorizontal />
-            打开全能调音台与硬件遥控
+            打开全能调音台
           </Button>
         </>
       }
     >
       <FormSection>
         <FormField
-          label="谁来出声（支持电脑与回音壁同时播放）"
+          label="谁来出声（支持电脑与回音壁精准同步播放）"
           htmlFor="dual-output-mode"
-          hint="播放途中可随时在「电脑 + 回音壁同时响」与「只让回音壁响」之间无感秒切"
+          hint={
+            props.lastCalibration
+              ? `最近校准：${props.lastCalibration.message}`
+              : "切到「电脑 + 回音壁 同时播放」会自动启用本机延迟线对齐回音壁，消除双端先后回音"
+          }
           full
         >
           <SegmentedControl
@@ -76,7 +99,7 @@ export function DualVolumeMasterPanel(props: {
             value={outputSelectorValue}
             onValueChange={(val) => void props.onOutputSwitch(val)}
             options={[
-              { value: "both", label: "电脑 + 回音壁 同时播放" },
+              { value: "both", label: "电脑 + 回音壁 同时同步播放" },
               { value: "soundbar_only", label: "只让回音壁响（电脑静音）" },
               { value: "pc_only", label: "只让电脑响（停止推流）" },
             ]}
@@ -84,9 +107,9 @@ export function DualVolumeMasterPanel(props: {
         </FormField>
 
         <FormField
-          label={`回音壁主音量（0–${props.volMax}%，默认 20% 自动记忆）`}
+          label={`回音壁主音量（0–${props.volMax}%，拖动实时变音 + 20% 记忆保护）`}
           htmlFor="sb-home-vol"
-          hint="直接同步 TCL Q95K 前面板物理音量，重连绝不跳回 80%"
+          hint="RTSP SET_PARAMETER 与 8080 双链路实时同步驱动，重连绝不跳回 80%"
         >
           <Slider
             id="sb-home-vol"
@@ -97,18 +120,18 @@ export function DualVolumeMasterPanel(props: {
             unit="%"
             withInput
             value={props.volumePct}
-            onChange={props.onVolumePreview}
+            onChange={props.onVolumeDrag}
             onCommit={(val) => void props.onVolumeCommit(val)}
           />
         </FormField>
 
         <FormField
-          label="电脑本机音量（0–100% 独立调节）"
+          label="电脑本机音量（0–100% 拖动实时调节）"
           htmlFor="pc-home-vol"
           hint={
             props.pcAudio.muted
-              ? "当前电脑已静音；切到「电脑 + 回音壁 同时播放」或关闭下方静音即可双端同响"
-              : "直接控制电脑声卡主音量，无需切去系统托盘调节"
+              ? "当前电脑已静音；切到「同时同步播放」或关闭下方静音即可双端同响"
+              : `直接控制物理声卡（${props.pcAudio.endpoint_name ?? "本机音频"}）音量`
           }
         >
           <Slider
@@ -120,9 +143,63 @@ export function DualVolumeMasterPanel(props: {
             unit="%"
             withInput
             value={props.pcAudio.volume_pct}
-            onChange={props.onPcVolumePreview}
+            onChange={props.onPcVolumeDrag}
             onCommit={(val) => void props.onPcVolumeCommit(val)}
           />
+        </FormField>
+
+        <FormField
+          label="双端声音同步延迟补偿（本机延后毫秒数）"
+          htmlFor="home-sync-delay"
+          hint="若感觉电脑比回音壁先响就往右调大，电脑比回音壁慢就往左调小；或点右上「一键自动声学校准」"
+        >
+          <Slider
+            id="home-sync-delay"
+            label="双端声音同步延迟补偿"
+            min={0}
+            max={600}
+            step={5}
+            unit=" ms"
+            withInput
+            value={props.routing.sync_delay_ms}
+            onChange={props.onSyncDelayDrag}
+            onCommit={(val) => void props.onSyncDelayCommit(val)}
+          />
+        </FormField>
+
+        <FormField
+          label="同步对齐辅助与微调"
+          htmlFor="home-sync-nudge"
+          hint="开启「节拍测试音」后会发出清脆木鱼节拍，让两台音箱的哒哒声完全重合即精准同步"
+        >
+          <ButtonGroup label="同步微调与节拍器">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void props.onSyncDelayCommit(Math.max(0, props.routing.sync_delay_ms - 10))
+              }
+            >
+              电脑慢了 -10ms
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void props.onSyncDelayCommit(Math.min(600, props.routing.sync_delay_ms + 10))
+              }
+            >
+              电脑快了 +10ms
+            </Button>
+            <Button
+              size="sm"
+              variant={props.metronomeActive ? "default" : "outline"}
+              disabled={!props.streaming}
+              onClick={() => void props.onToggleMetronome(!props.metronomeActive)}
+            >
+              {props.metronomeActive ? "停止节拍测试音" : "播放同步节拍音"}
+            </Button>
+          </ButtonGroup>
         </FormField>
 
         <FormField
@@ -130,7 +207,7 @@ export function DualVolumeMasterPanel(props: {
           htmlFor="quick-routing-mode"
           hint={
             props.routing.mode === "selected_apps"
-              ? `当前仅播放：${selectedAppsSummary}（点右上「选择单独播放的软件」可改名单）`
+              ? `当前单独只播：${selectedAppsSummary}`
               : "切到「只播已选软件」即可单独只投 QQ 音乐等指定程序"
           }
         >
@@ -147,9 +224,9 @@ export function DualVolumeMasterPanel(props: {
         </FormField>
 
         <FormField
-          label="一键调音模式（数字 5 段 EQ + 回音壁功放联动）"
+          label="一键调音模式（64 位实时母带 DSP · 双端同步生效）"
           htmlFor="quick-tuning-choice"
-          hint="切换后立即改变推流音色并同步调节 Q95K 低音炮与高音增益"
+          hint="切换后电脑音箱与 TCL Q95K 回音壁同时立刻改变音色与低音下潜"
         >
           <Choice
             label="一键调音模式"
@@ -164,7 +241,7 @@ export function DualVolumeMasterPanel(props: {
                 label: `${p.label} — ${p.description}`,
               })),
               ...(props.routing.software_eq.preset === "custom"
-                ? [{ value: "custom", label: "自定义 5 段均衡曲线（前往调音台微调）" }]
+                ? [{ value: "custom", label: "自定义均衡与低音炮曲线（前往调音台微调）" }]
                 : []),
             ]}
           />
@@ -174,7 +251,6 @@ export function DualVolumeMasterPanel(props: {
           <Switch
             id="home-sb-mute"
             checked={Boolean(props.soundbar?.muted)}
-            disabled={!props.soundbar?.reachable}
             onCheckedChange={(m) => void props.onSoundbarMuteChange(m)}
           />
         </FormField>

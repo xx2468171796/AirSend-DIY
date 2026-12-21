@@ -25,7 +25,7 @@
 | `ultra-low-latency-lan` | 近距离局域网极速超低延迟引擎（24ms 本地微缓冲 + 30~3000ms 10ms 步进 + 0 秒冷却） | `diy/rust/src/latency.rs`, `diy/rust/src/hooks.rs` | 上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役 |
 | `tcl-soundbar-direct-control` | TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控 + 5 段实时 Biquad 数字均衡器与 8 种全能调音模式 | `diy/rust/src/soundbar_control.rs`, `diy/rust/src/dsp_eq.rs`, `diy/rust/src/guard.rs`, `diy/admin-ui/src/SoundbarPage.tsx`, `diy/admin-ui/src/SoundbarEqSection.tsx` | 上游原生为第三方 AirPlay 2 回音壁启用实时均衡器并支持 StreamSDK 硬件直控时退役 |
 | `ankotti-admin-ui-console` | 基于 @ankotti/admin-ui 9.14.1 的多标签页无边框桌面控制台（无线推流总控、回音壁遥控与调音台、音源路由与单独软件播放、运行诊断） | `diy/admin-ui/src/App.tsx`, `diy/admin-ui/src/SpeakersPage.tsx`, `diy/admin-ui/src/SoundbarPage.tsx`, `diy/admin-ui/src/AudioRoutingPage.tsx`, `diy/admin-ui/src/DiagnosticsPage.tsx`, `diy/admin-ui/src/WindowControls.tsx`, `diy/rust/src/tauri_host.rs` | 长期保留作为安科帝生态标准桌面端控制台界面 |
-| `pc-soundbar-sync` | 电脑本机与回音壁同时发声及双端主音量独立直控（物理声卡端点级 IAudioEndpointVolume 控制，兼容 FxSound 虚拟增强链路） | `diy/rust/src/pc_audio.rs`, `diy/rust/src/multi_capture.rs`, `diy/admin-ui/src/DualVolumeMasterPanel.tsx`, `diy/admin-ui/src/SoundbarVolumeSection.tsx` | 上游原生支持播放途中不断连切换本机与 AirPlay 双端同播及双端音量独立直控时退役 |
+| `pc-soundbar-sync` | 电脑与回音壁零重音毫秒级同步回放、一键麦克风扫频互相关声学自动校准与双端主音量实时直控 | `diy/rust/src/auto_calibrate.rs`, `diy/rust/src/local_sync.rs`, `diy/rust/src/pc_audio.rs`, `diy/rust/src/multi_capture.rs`, `diy/admin-ui/src/DualVolumeMasterPanel.tsx`, `diy/admin-ui/src/SoundbarVolumeSection.tsx` | 上游原生支持本机与 AirPlay 接收端声学自动校准同步回放时退役 |
 
 ### 上游单行接入点 (`HOOK_POINTS`)
 

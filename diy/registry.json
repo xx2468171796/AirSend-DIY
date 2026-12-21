@@ -61,14 +61,16 @@
     },
     {
       "id": "pc-soundbar-sync",
-      "title": "电脑本机与回音壁同时发声及双端主音量独立直控（物理声卡端点级 IAudioEndpointVolume 控制，兼容 FxSound 虚拟增强链路）",
+      "title": "电脑与回音壁零重音毫秒级同步回放、一键麦克风扫频互相关声学自动校准与双端主音量实时直控",
       "modules": [
+        "diy/rust/src/auto_calibrate.rs",
+        "diy/rust/src/local_sync.rs",
         "diy/rust/src/pc_audio.rs",
         "diy/rust/src/multi_capture.rs",
         "diy/admin-ui/src/DualVolumeMasterPanel.tsx",
         "diy/admin-ui/src/SoundbarVolumeSection.tsx"
       ],
-      "retireWhen": "上游原生支持播放途中不断连切换本机与 AirPlay 双端同播及双端音量独立直控时退役"
+      "retireWhen": "上游原生支持本机与 AirPlay 接收端声学自动校准同步回放时退役"
     }
   ],
   "hookPoints": [

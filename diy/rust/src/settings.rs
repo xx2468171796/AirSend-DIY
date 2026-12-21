@@ -28,8 +28,9 @@ pub enum LocalOutput {
     Sync,
 }
 
-pub const DEFAULT_SYNC_DELAY_MS: u32 = 100;
-pub const MAX_SYNC_DELAY_MS: u32 = 600;
+pub const DEFAULT_SYNC_DELAY_MS: u32 = 225;
+pub const MAX_SYNC_DELAY_MS: u32 = 1200;
+pub const DEFAULT_SYNC_OFFSET_MS: i32 = -95;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppTarget {
@@ -80,14 +81,32 @@ pub struct DiyRoutingConfig {
     pub system_device_id: Option<String>,
     /// Soundbar only, or PC speakers delayed to play in sync with the soundbar.
     pub local_output: LocalOutput,
-    /// How long PC speakers are delayed in `Sync` mode (0..=600 ms).
+    /// How long PC speakers are delayed in `Sync` mode (`0..=1200` ms).
     pub sync_delay_ms: u32,
+    /// Automatically adjust `sync_delay_ms` when AirPlay `latency_ms` changes.
+    #[serde(default = "default_true")]
+    pub auto_sync_track: bool,
+    /// Calibrated acoustic delta (`sync_delay_ms - airplay_latency_ms`), e.g. `-95` ms for Bluetooth PC speakers.
+    #[serde(default = "default_sync_offset")]
+    pub sync_offset_ms: i32,
+    /// True once auto-calibrated or manually adjusted by the user.
+    pub sync_calibrated: bool,
+    /// Optional preferred microphone endpoint id for acoustic auto-calibration.
+    pub calibration_mic_id: Option<String>,
     /// Remembered soundbar hardware volume (`0..=60` by default, or `0..=100` when `allow_full_volume` is enabled).
     pub saved_hw_volume: Option<i32>,
     /// Allow adjusting soundbar volume above the default 60% safety cap up to 100%.
     pub allow_full_volume: bool,
     /// Real-time 5-band digital equalizer & preamp settings.
     pub software_eq: crate::dsp_eq::SoftwareEqConfig,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_sync_offset() -> i32 {
+    DEFAULT_SYNC_OFFSET_MS
 }
 
 impl Default for DiyRoutingConfig {
@@ -103,6 +122,10 @@ impl Default for DiyRoutingConfig {
             system_device_id: None,
             local_output: LocalOutput::SoundbarOnly,
             sync_delay_ms: DEFAULT_SYNC_DELAY_MS,
+            auto_sync_track: true,
+            sync_offset_ms: DEFAULT_SYNC_OFFSET_MS,
+            sync_calibrated: false,
+            calibration_mic_id: None,
             saved_hw_volume: Some(20),
             allow_full_volume: false,
             software_eq: crate::dsp_eq::SoftwareEqConfig::default(),
@@ -114,7 +137,11 @@ impl DiyRoutingConfig {
     pub fn normalized(mut self) -> Self {
         self.selected_apps = dedup_targets(self.selected_apps);
         self.excluded_apps = dedup_targets(self.excluded_apps);
+        if !self.sync_calibrated && self.sync_delay_ms == 100 {
+            self.sync_delay_ms = DEFAULT_SYNC_DELAY_MS;
+        }
         self.sync_delay_ms = self.sync_delay_ms.min(MAX_SYNC_DELAY_MS);
+        self.sync_offset_ms = self.sync_offset_ms.clamp(-600, 600);
         let cap = if self.allow_full_volume { 100 } else { 60 };
         self.saved_hw_volume = Some(self.saved_hw_volume.unwrap_or(20).clamp(0, cap));
         self.software_eq = self.software_eq.normalized();

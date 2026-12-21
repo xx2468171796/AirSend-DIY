@@ -69,18 +69,14 @@ export interface ActivityEntry {
 }
 
 export type RoutingMode = "system_all" | "selected_apps" | "exclude_apps";
-
-/** Matches Rust `settings::LocalOutput` */
 export type LocalOutput = "soundbar_only" | "sync";
 
-/** Matches Rust `settings::AppTarget` (`diy/rust/src/settings.rs`) */
 export interface AppTarget {
   exe_name: string;
   display_name: string;
   last_path?: string | null;
 }
 
-/** Matches Rust `win_scanner::RunningAudioApp` (`diy/rust/src/win_scanner.rs`) */
 export interface RunningAudioApp {
   exe_name: string;
   display_name: string;
@@ -94,6 +90,11 @@ export interface SoftwareEqConfig {
   preset: string;
   preamp_db: number;
   bands_db: [number, number, number, number, number];
+  bass_db: number;
+  treble_db: number;
+  balance: number;
+  stereo_width: number;
+  loudness: boolean;
 }
 
 export interface TuningPresetInfo {
@@ -102,19 +103,37 @@ export interface TuningPresetInfo {
   description: string;
   preamp_db: number;
   bands_db: [number, number, number, number, number];
-  hw_bass: number;
-  hw_treble: number;
-  hw_loudness: boolean;
-  hw_postprocessing: boolean;
+  bass_db: number;
+  treble_db: number;
+  stereo_width: number;
+  loudness: boolean;
 }
 
 export interface PcAudioState {
   volume_pct: number;
   muted: boolean;
   endpoint_id: string;
+  endpoint_name?: string;
 }
 
-/** Matches Rust `settings::DiyRoutingConfig` (`diy/rust/src/settings.rs`) */
+export interface MicEndpointInfo {
+  id: string;
+  name: string;
+  is_virtual: boolean;
+}
+
+export interface CalibrationReport {
+  method: "mic_acoustic" | "hardware_model" | string;
+  sync_delay_ms: number;
+  sync_offset_ms: number;
+  pc_latency_ms: number;
+  soundbar_latency_ms: number;
+  snr: number;
+  mic_name: string;
+  message: string;
+}
+
+/** Matches Rust `settings::DiyRoutingConfig` */
 export interface DiyRoutingConfig {
   mode: RoutingMode;
   selected_apps: AppTarget[];
@@ -123,6 +142,10 @@ export interface DiyRoutingConfig {
   system_device_id: string | null;
   local_output: LocalOutput;
   sync_delay_ms: number;
+  auto_sync_track: boolean;
+  sync_offset_ms: number;
+  sync_calibrated: boolean;
+  calibration_mic_id?: string | null;
   saved_hw_volume?: number | null;
   allow_full_volume: boolean;
   software_eq: SoftwareEqConfig;
@@ -141,6 +164,8 @@ export interface DiyState {
   latency_presets: LatencyPreset[];
   tuning_presets: TuningPresetInfo[];
   pc_audio?: PcAudioState | null;
+  microphones?: MicEndpointInfo[];
+  metronome_active?: boolean;
   default_latency_ms: number;
   min_latency_ms: number;
 }
@@ -201,10 +226,7 @@ export function deviceGroupKey(device: Device): string {
   return `host:${device.host.toLowerCase()}|${cleanDisplayName(device).toLowerCase()}`;
 }
 
-export function routesFor(
-  discovered: ReadonlyMap<string, Device>,
-  device: Device,
-): Device[] {
+export function routesFor(discovered: ReadonlyMap<string, Device>, device: Device): Device[] {
   const routes = [...discovered.values()].filter((c) => deviceGroupKey(c) === device.id);
   if (routes.length === 0) return [device];
   routes.sort((a, b) => {

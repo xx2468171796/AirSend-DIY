@@ -312,20 +312,28 @@ pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatu
             }
         }
         SoundbarCommand::SetVolume { volume } => {
-            let max_hw = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
-            let v = volume.clamp(0, max_hw);
+            let v = volume.clamp(0, 100);
+            let cur_max = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
+            if v > cur_max {
+                let raised = v.max(USER_MAX_HW_VOLUME).clamp(20, 100);
+                let _ = nsdk_set_value(ip, "player:maxVolume", "value", json!({ "type": "i32_", "i32_": raised }));
+            }
             nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": v }))?;
+            let _ = nsdk_set_value(ip, "settings:/mediaPlayer/volume", "value", json!({ "type": "i32_", "i32_": v }));
         }
         SoundbarCommand::StepVolume { delta } => {
-            let max_hw = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
-            let cur = nsdk_get_value(ip, "player:volume")
-                .ok()
-                .and_then(|v| v.get("i32_")?.as_i64())
-                .unwrap_or(20) as i32;
-            let next = (cur + delta).clamp(0, max_hw);
+            let cur = read_i32_node(ip, "player:volume").unwrap_or(20);
+            let next = (cur + delta).clamp(0, 100);
+            let cur_max = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
+            if next > cur_max {
+                let raised = next.max(USER_MAX_HW_VOLUME).clamp(20, 100);
+                let _ = nsdk_set_value(ip, "player:maxVolume", "value", json!({ "type": "i32_", "i32_": raised }));
+            }
             nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": next }))?;
+            let _ = nsdk_set_value(ip, "settings:/mediaPlayer/volume", "value", json!({ "type": "i32_", "i32_": next }));
         }
         SoundbarCommand::SetMute { muted } => {
+            crate::dsp_eq::set_soundbar_muted(muted);
             nsdk_set_value(ip, "settings:/mediaPlayer/mute", "value", json!({ "type": "bool_", "bool_": muted }))?;
         }
         SoundbarCommand::SetBass { bass } => {

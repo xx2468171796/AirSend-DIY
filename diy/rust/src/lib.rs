@@ -1,3 +1,5 @@
+#[cfg(windows)]
+pub mod auto_calibrate;
 pub mod dsp_eq;
 pub mod guard;
 pub mod hooks;

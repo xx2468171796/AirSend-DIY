@@ -25,7 +25,10 @@ import {
 import { SoundbarEqSection } from "./SoundbarEqSection";
 import { SoundbarVolumeSection } from "./SoundbarVolumeSection";
 import type {
+  CalibrationReport,
+  DiyRoutingConfig,
   LocalOutput,
+  MicEndpointInfo,
   PcAudioState,
   SoftwareEqConfig,
   SoundbarCommandPayload,
@@ -35,22 +38,34 @@ import type {
 
 export interface SoundbarPageProps {
   status: SoundbarStatus | undefined;
+  streaming: boolean;
   volumePct: number;
   allowFullVolume: boolean;
   pcAudio: PcAudioState;
   localOutput: LocalOutput;
+  routing: DiyRoutingConfig;
+  microphones: MicEndpointInfo[];
+  calibrating: boolean;
+  metronomeActive: boolean;
+  lastCalibration: CalibrationReport | null;
   softwareEq: SoftwareEqConfig;
   tuningPresets: TuningPresetInfo[];
   liveState: Freshness;
   liveTime: number | null;
   onRefresh: (ip?: string) => Promise<void>;
-  onVolumePreview: (pct: number) => void;
+  onVolumeDrag: (pct: number) => void;
   onVolumeCommit: (pct: number) => Promise<void>;
   onToggleAllowFullVolume: (allow: boolean) => Promise<void>;
-  onPcVolumePreview: (pct: number) => void;
+  onPcVolumeDrag: (pct: number) => void;
   onPcVolumeCommit: (pct: number) => Promise<void>;
   onPcMuteChange: (muted: boolean) => Promise<void>;
   onLocalOutputChange: (output: LocalOutput) => Promise<void>;
+  onSyncDelayDrag: (ms: number) => void;
+  onSyncDelayCommit: (ms: number) => Promise<void>;
+  onAutoCalibrate: (micId?: string | null) => Promise<void>;
+  onToggleMetronome: (enabled: boolean) => Promise<void>;
+  onSaveAutoSyncTrack: (enabled: boolean) => Promise<void>;
+  onSaveCalibrationMic: (micId: string | null) => Promise<void>;
   onSaveSoftwareEq: (next: SoftwareEqConfig) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
   onCommand: (cmd: SoundbarCommandPayload) => Promise<SoundbarStatus>;
@@ -63,19 +78,13 @@ export function SoundbarPage(props: SoundbarPageProps) {
 
   const [ipDraft, setIpDraft] = useState(sb?.ip ?? "192.168.5.109");
   const [maxVolDraft, setMaxVolDraft] = useState(sb?.max_volume ?? 75);
-  const [bassDraft, setBassDraft] = useState(sb?.bass ?? 0);
-  const [trebleDraft, setTrebleDraft] = useState(sb?.treble ?? 0);
-  const [balanceDraft, setBalanceDraft] = useState(sb?.balance ?? 0);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!sb) return;
     setIpDraft(sb.ip);
     setMaxVolDraft(sb.max_volume);
-    setBassDraft(sb.bass);
-    setTrebleDraft(sb.treble);
-    setBalanceDraft(sb.balance);
-  }, [sb?.ip, sb?.max_volume, sb?.bass, sb?.treble, sb?.balance]);
+  }, [sb?.ip, sb?.max_volume]);
 
   const runCmd = async (cmd: SoundbarCommandPayload, toast?: string) => {
     setBusy(true);
@@ -117,17 +126,12 @@ export function SoundbarPage(props: SoundbarPageProps) {
   return (
     <>
       <PageHeader
-        title="回音壁遥控与全能调音台"
-        description="一站式掌控电脑与 TCL Q95K 双端主音量、8 种声学调音模式、5 段 44.1kHz 实时数字均衡器（EQ）、低音炮/高音硬件 DSP 与前面板屏显。"
+        title="回音壁遥控、自动同步校准与全能调音台"
+        description="实时掌控电脑与 TCL Q95K 双端主音量、一键麦克风声学校准双端同步、8 大 64 位母带级调音模式与 5 段参量均衡器。"
         actions={
           <>
             <LiveStatus state={props.liveState} dataTime={props.liveTime} />
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void props.onRefresh()}
-            >
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void props.onRefresh()}>
               <RefreshCw />
               刷新状态
             </Button>
@@ -154,49 +158,53 @@ export function SoundbarPage(props: SoundbarPageProps) {
         label="回音壁遥控与调音分节"
         sections={[
           {
+            id: "eq",
+            label: "8 大调音模式与均衡器",
+            icon: <SlidersHorizontal />,
+            content: (
+              <SoundbarEqSection
+                busy={busy}
+                softwareEq={props.softwareEq}
+                tuningPresets={props.tuningPresets}
+                onSaveSoftwareEq={props.onSaveSoftwareEq}
+                onApplyTuningPreset={props.onApplyTuningPreset}
+              />
+            ),
+          },
+          {
             id: "volume",
-            label: "双端音量与同播总控",
+            label: "双端音量与自动同步校准",
             icon: <Volume2 />,
             content: (
               <SoundbarVolumeSection
                 sb={sb}
                 busy={busy}
+                streaming={props.streaming}
                 volumePct={props.volumePct}
                 volMax={volMax}
                 maxVolDraft={maxVolDraft}
                 allowFullVolume={props.allowFullVolume}
                 pcAudio={props.pcAudio}
                 localOutput={props.localOutput}
+                routing={props.routing}
+                microphones={props.microphones}
+                calibrating={props.calibrating}
+                metronomeActive={props.metronomeActive}
+                lastCalibration={props.lastCalibration}
                 onMaxVolDraftChange={setMaxVolDraft}
-                onVolumePreview={props.onVolumePreview}
+                onVolumeDrag={props.onVolumeDrag}
                 onVolumeCommit={props.onVolumeCommit}
                 onToggleAllowFullVolume={props.onToggleAllowFullVolume}
-                onPcVolumePreview={props.onPcVolumePreview}
+                onPcVolumeDrag={props.onPcVolumeDrag}
                 onPcVolumeCommit={props.onPcVolumeCommit}
                 onPcMuteChange={props.onPcMuteChange}
                 onLocalOutputChange={props.onLocalOutputChange}
-                onRunCmd={runCmd}
-              />
-            ),
-          },
-          {
-            id: "eq",
-            label: "调音模式与 5 段均衡",
-            icon: <SlidersHorizontal />,
-            content: (
-              <SoundbarEqSection
-                sb={sb}
-                busy={busy}
-                softwareEq={props.softwareEq}
-                tuningPresets={props.tuningPresets}
-                bassDraft={bassDraft}
-                trebleDraft={trebleDraft}
-                balanceDraft={balanceDraft}
-                onBassChange={setBassDraft}
-                onTrebleChange={setTrebleDraft}
-                onBalanceChange={setBalanceDraft}
-                onSaveSoftwareEq={props.onSaveSoftwareEq}
-                onApplyTuningPreset={props.onApplyTuningPreset}
+                onSyncDelayDrag={props.onSyncDelayDrag}
+                onSyncDelayCommit={props.onSyncDelayCommit}
+                onAutoCalibrate={props.onAutoCalibrate}
+                onToggleMetronome={props.onToggleMetronome}
+                onSaveAutoSyncTrack={props.onSaveAutoSyncTrack}
+                onSaveCalibrationMic={props.onSaveCalibrationMic}
                 onRunCmd={runCmd}
               />
             ),
@@ -206,10 +214,7 @@ export function SoundbarPage(props: SoundbarPageProps) {
             label: "硬件状态与电源",
             icon: <Activity />,
             content: (
-              <Panel
-                title="TCL Q95K 硬件在线状态"
-                description="推流启动前会自动检测网络待机状态并唤醒功放。"
-              >
+              <Panel title="TCL Q95K 硬件在线状态" description="推流启动前会自动检测网络待机状态并唤醒功放。">
                 {sb && !sb.reachable && (
                   <InlineAlert
                     tone="warning"
@@ -230,11 +235,7 @@ export function SoundbarPage(props: SoundbarPageProps) {
                     {
                       label: "控制接口",
                       value: sb ? (
-                        <CopyableValue
-                          variant="inline"
-                          value={`${sb.ip}:8080`}
-                          label="回音壁控制端口地址"
-                        />
+                        <CopyableValue variant="inline" value={`${sb.ip}:8080`} label="回音壁控制端口地址" />
                       ) : (
                         "—"
                       ),
@@ -252,18 +253,16 @@ export function SoundbarPage(props: SoundbarPageProps) {
                     {
                       label: "前面板物理音量",
                       value: sb?.reachable
-                        ? `${sb.volume}% / 上限 ${sb.max_volume}%${sb.muted ? "（静音中）" : ""}`
+                        ? `${props.volumePct}% / 硬件上限 ${sb.max_volume}%${sb.muted ? "（静音中）" : ""}`
                         : "—",
                     },
                     {
-                      label: "硬件高低音增益",
-                      value: sb?.reachable
-                        ? `低音 ${sb.bass >= 0 ? `+${sb.bass}` : sb.bass} dB · 高音 ${sb.treble >= 0 ? `+${sb.treble}` : sb.treble} dB`
-                        : "—",
+                      label: "当前数字调音曲线",
+                      value: `低音炮 ${props.softwareEq.bass_db >= 0 ? `+${props.softwareEq.bass_db}` : props.softwareEq.bass_db} dB · 高音 ${props.softwareEq.treble_db >= 0 ? `+${props.softwareEq.treble_db}` : props.softwareEq.treble_db} dB · 声场 ${props.softwareEq.stereo_width}%`,
                     },
                     {
-                      label: "前面板 LED 屏显",
-                      value: sb?.reachable ? `亮度 ${brightnessValue}%` : "—",
+                      label: "双端同步对齐补偿",
+                      value: `本机延后 ${props.routing.sync_delay_ms} ms`,
                     },
                   ]}
                 />
@@ -309,20 +308,10 @@ export function SoundbarPage(props: SoundbarPageProps) {
                       }
                     />
                   </FormField>
-                  <FormField
-                    label="回音壁局域网 IP 地址"
-                    htmlFor="sb-target-ip"
-                    hint="默认自动跟随当前连接的回音壁 IP（如 192.168.5.109）"
-                    full
-                  >
+                  <FormField label="回音壁局域网 IP 地址" htmlFor="sb-target-ip" full>
                     <InputGroup
                       end={
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void switchTargetIp()}
-                        >
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void switchTargetIp()}>
                           切换并读取
                         </Button>
                       }

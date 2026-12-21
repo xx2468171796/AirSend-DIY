@@ -15,7 +15,6 @@ import { SoundbarPage } from "./SoundbarPage";
 import { SpeakersPage } from "./SpeakersPage";
 import { WindowControls } from "./WindowControls";
 import { backend } from "./ipc";
-import { primaryIpOf } from "./types";
 import { useAirSendState } from "./useAirSendState";
 
 export function App() {
@@ -60,7 +59,7 @@ export function App() {
         title: "无线音箱与推流",
         icon: Speaker,
         badge: s.activeStreams.length > 0 ? "推流中" : s.devices.length || undefined,
-        keywords: "音箱 回音壁 AirPlay 推流 连接 同时播放 电脑音量 Q95K",
+        keywords: "音箱 回音壁 AirPlay 推流 连接 同时播放 自动校准 电脑音量 Q95K",
       },
       {
         id: "soundbar",
@@ -68,7 +67,7 @@ export function App() {
         icon: SlidersHorizontal,
         group: "音量与声学调音",
         badge: `${s.volumePct}%`,
-        keywords: "TCL Q95K 音量 调音 均衡器 EQ 重低音 人声 影院 Bass Treble 待机 唤醒",
+        keywords: "TCL Q95K 音量 调音 均衡器 EQ 重低音 人声 影院 自动校准 同步",
       },
       {
         id: "routing",
@@ -112,6 +111,9 @@ export function App() {
           routing={s.routing}
           tuningPresets={s.tuningPresets}
           soundbar={s.soundbar}
+          calibrating={s.calibrating}
+          metronomeActive={s.metronomeActive}
+          lastCalibration={s.lastCalibration}
           liveState={s.live.state}
           liveTime={s.live.dataTime}
           streamError={s.streamError}
@@ -122,29 +124,20 @@ export function App() {
           onConnect={s.handleConnect}
           onDisconnect={s.handleDisconnect}
           onStopAll={s.handleStopAll}
-          onVolumePreview={s.setVolumePct}
+          onVolumeDrag={s.handleSoundbarVolumeDrag}
           onVolumeCommit={s.handleSoundbarVolumeCommit}
           onSoundbarMuteChange={async (muted) => {
             await s.handleSoundbarCmd({ cmd: "set_mute", muted });
           }}
-          onPcVolumePreview={(v) => s.setPcAudio((prev) => ({ ...prev, volume_pct: v }))}
+          onPcVolumeDrag={s.handlePcVolumeDrag}
           onPcVolumeCommit={s.handlePcVolumeCommit}
           onPcMuteChange={s.handlePcMuteChange}
           onLocalOutputChange={s.handleLocalOutputChange}
+          onSyncDelayDrag={s.handleSyncDelayDrag}
+          onSyncDelayCommit={s.handleSyncDelayCommit}
+          onAutoCalibrate={() => s.handleAutoCalibrate()}
+          onToggleMetronome={s.handleToggleMetronome}
           onApplyTuningPreset={s.handleApplyTuningPreset}
-          onMultiDeviceChange={async (enabled) => {
-            await backend.saveMultiDevice(enabled);
-            s.setMultiDevice(enabled);
-          }}
-          onAutoReconnectChange={async (enabled) => {
-            s.setAutoReconnect(enabled);
-            const firstDev = s.devices.find((d) =>
-              s.activeStreams.some((st) => st.ip === primaryIpOf(d)),
-            );
-            if (firstDev) {
-              await backend.patchReceiverPreferences(firstDev.id, { reconnect: enabled });
-            }
-          }}
           onQuickRoutingChange={s.handleQuickRouting}
           onAddManualDevice={async (ip, port, name) => {
             const dev = await backend.addManualDevice(ip, port, name);
@@ -175,10 +168,16 @@ export function App() {
       content: (
         <SoundbarPage
           status={s.soundbar}
+          streaming={s.activeStreams.length > 0}
           volumePct={s.volumePct}
           allowFullVolume={s.routing.allow_full_volume}
           pcAudio={s.pcAudio}
           localOutput={s.routing.local_output}
+          routing={s.routing}
+          microphones={s.microphones}
+          calibrating={s.calibrating}
+          metronomeActive={s.metronomeActive}
+          lastCalibration={s.lastCalibration}
           softwareEq={s.routing.software_eq}
           tuningPresets={s.tuningPresets}
           liveState={s.live.state}
@@ -188,16 +187,28 @@ export function App() {
             const pc = await backend.getPcAudio().catch(() => null);
             if (pc) s.setPcAudio(pc);
           }}
-          onVolumePreview={s.setVolumePct}
+          onVolumeDrag={s.handleSoundbarVolumeDrag}
           onVolumeCommit={s.handleSoundbarVolumeCommit}
           onToggleAllowFullVolume={async (allow) => {
             await s.handleSaveRouting({ ...s.routing, allow_full_volume: allow });
             notify(allow ? "已解锁 100% 满量程音量调节" : "已开启 60% 安全防炸音上限保护");
           }}
-          onPcVolumePreview={(v) => s.setPcAudio((prev) => ({ ...prev, volume_pct: v }))}
+          onPcVolumeDrag={s.handlePcVolumeDrag}
           onPcVolumeCommit={s.handlePcVolumeCommit}
           onPcMuteChange={s.handlePcMuteChange}
           onLocalOutputChange={s.handleLocalOutputChange}
+          onSyncDelayDrag={s.handleSyncDelayDrag}
+          onSyncDelayCommit={s.handleSyncDelayCommit}
+          onAutoCalibrate={s.handleAutoCalibrate}
+          onToggleMetronome={s.handleToggleMetronome}
+          onSaveAutoSyncTrack={async (auto_sync_track) => {
+            const saved = await backend.setSyncDelay({ auto_sync_track });
+            s.setRouting(saved);
+          }}
+          onSaveCalibrationMic={async (calibration_mic_id) => {
+            const saved = await backend.setSyncDelay({ calibration_mic_id });
+            s.setRouting(saved);
+          }}
           onSaveSoftwareEq={s.handleSaveSoftwareEq}
           onApplyTuningPreset={s.handleApplyTuningPreset}
           onCommand={s.handleSoundbarCmd}
@@ -280,32 +291,25 @@ export function App() {
     () =>
       navCommands(navigation, navigate, [
         {
+          id: "cmd-auto-cal",
+          label: "自动校准：一键麦克风声学校准电脑与回音壁同步延迟",
+          group: "双端同步与校准",
+          keywords: "自动校准 同步 延迟 麦克风 calibrate sync",
+          run: () => void s.handleAutoCalibrate(),
+        },
+        {
           id: "cmd-out-sync",
-          label: "出声切换：电脑 + 回音壁 同时播放",
-          group: "双端与音源快捷切换",
+          label: "出声切换：电脑 + 回音壁 精准同步播放",
+          group: "双端同步与校准",
           keywords: "同时播放 双端 同步 电脑 回音壁 sync",
           run: () => void s.handleLocalOutputChange("sync"),
         },
         {
           id: "cmd-out-sb",
           label: "出声切换：只让回音壁响（电脑静音）",
-          group: "双端与音源快捷切换",
+          group: "双端同步与校准",
           keywords: "只让回音壁响 电脑静音 soundbar_only",
           run: () => void s.handleLocalOutputChange("soundbar_only"),
-        },
-        {
-          id: "cmd-mode-all",
-          label: "音源切换：捕获电脑整机全部声音",
-          group: "双端与音源快捷切换",
-          keywords: "整机 全部 声音 system_all",
-          run: () => void s.handleQuickRouting("system_all"),
-        },
-        {
-          id: "cmd-mode-qq",
-          label: "音源切换：单独只播 QQ 音乐 / 已选软件",
-          group: "双端与音源快捷切换",
-          keywords: "QQ音乐 单独 某个软件 已选 selected_apps",
-          run: () => void s.handleQuickRouting("selected_apps", "QQMusic.exe"),
         },
         ...s.tuningPresets.map((p) => ({
           id: `cmd-tune-${p.id}`,
@@ -338,7 +342,7 @@ export function App() {
         name: s.soundbar?.reachable ? s.soundbar.model : "本机音频引擎",
         role:
           s.activeStreams.length > 0
-            ? `${s.routing.local_output === "sync" ? "电脑+回音壁同播" : "回音壁独播"} · ${activePresetLabel}`
+            ? `${s.routing.local_output === "sync" ? `双端同步 (+${s.routing.sync_delay_ms}ms)` : "回音壁独播"} · ${activePresetLabel}`
             : "仅电脑本机出声 · 待推流",
         detail: `回音壁 ${s.volumePct}% · 电脑 ${s.pcAudio.volume_pct}%${s.pcAudio.muted ? " (静音)" : ""}`,
       }}

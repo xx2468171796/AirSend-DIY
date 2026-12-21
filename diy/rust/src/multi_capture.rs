@@ -2,7 +2,8 @@
 //!
 //! Keeps a single continuous `CaptureReceiver` feeding AirSend's RTP/ALAC pump while
 //! allowing the user to switch between `SystemAll`, `SelectedApps` (1..N apps mixed),
-//! and `ExcludeApps` on the fly with ZERO AirPlay session disconnect.
+//! `ExcludeApps`, and `SoundbarOnly` <-> `Sync` (millisecond-aligned PC + Soundbar playback)
+//! on the fly with ZERO AirPlay session disconnect.
 
 use crate::settings::{DiyRoutingConfig, LocalOutput, RoutingMode};
 use audio_capture::{
@@ -24,44 +25,28 @@ static ACTIVE_FALLBACK_DEV: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 
 fn needs_leg_restart(old: &DiyRoutingConfig, next: &DiyRoutingConfig) -> bool {
     old.mode != next.mode
+        || old.local_output != next.local_output
         || old.selected_apps != next.selected_apps
         || old.excluded_apps != next.excluded_apps
         || old.ultra_low_local_buffer != next.ultra_low_local_buffer
         || old.system_device_id != next.system_device_id
 }
 
-#[cfg(windows)]
-fn apply_live_pc_output(cfg: &DiyRoutingConfig, data_dir: &std::path::Path) {
-    let fallback = ACTIVE_FALLBACK_DEV
-        .get()
-        .and_then(|m| m.lock().ok())
-        .and_then(|g| g.clone());
-    let dev_id = cfg.system_device_id.as_deref().or(fallback.as_deref());
-    let should_mute_pc = cfg.local_output == LocalOutput::SoundbarOnly;
-    if let Err(err) = crate::pc_audio::set_mute(dev_id, should_mute_pc, data_dir) {
-        tracing::warn!(%err, should_mute_pc, "failed to toggle PC hardware mute");
-    }
-    if !should_mute_pc {
-        crate::pc_audio::unmute_all_app_sessions();
-    }
-}
-
 pub fn notify_routing_changed(new_cfg: DiyRoutingConfig) {
     crate::dsp_eq::update_live_eq(new_cfg.software_eq.clone());
+    #[cfg(windows)]
+    crate::local_sync::set_delay_ms(new_cfg.sync_delay_ms);
+
     let slot = ACTIVE_CONFIG.get_or_init(|| Mutex::new(DiyRoutingConfig::default()));
     let restart = if let Ok(mut guard) = slot.lock() {
         let changed = needs_leg_restart(&guard, &new_cfg);
-        *guard = new_cfg.clone();
+        *guard = new_cfg;
         changed
     } else {
         true
     };
     if restart {
         ROUTING_EPOCH.fetch_add(1, Ordering::SeqCst);
-    }
-    #[cfg(windows)]
-    if STREAMING_ACTIVE.load(Ordering::SeqCst) {
-        apply_live_pc_output(&new_cfg, &crate::guard::data_dir());
     }
 }
 
@@ -109,6 +94,8 @@ impl HotSwitchCapture {
     fn shutdown(&mut self) {
         let was_running = self.running.swap(false, Ordering::SeqCst);
         STREAMING_ACTIVE.store(false, Ordering::SeqCst);
+        #[cfg(windows)]
+        crate::auto_calibrate::set_metronome(false);
         if let Some(handle) = self.supervisor.take() {
             let _ = handle.join();
         }
@@ -132,25 +119,21 @@ pub fn start_hot_switch_capture(
     data_dir: PathBuf,
 ) -> Result<(Box<dyn Capture>, CaptureReceiver), CaptureError> {
     let initial = crate::settings::load_config(&data_dir);
+    crate::dsp_eq::set_soundbar_muted(false);
     crate::dsp_eq::update_live_eq(initial.software_eq.clone());
-    if let Ok(mut fb) = ACTIVE_FALLBACK_DEV
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-    {
+    #[cfg(windows)]
+    crate::local_sync::set_delay_ms(initial.sync_delay_ms);
+
+    if let Ok(mut fb) = ACTIVE_FALLBACK_DEV.get_or_init(|| Mutex::new(None)).lock() {
         *fb = fallback_device_id.clone();
     }
     {
         let slot = ACTIVE_CONFIG.get_or_init(|| Mutex::new(initial.clone()));
         if let Ok(mut guard) = slot.lock() {
-            *guard = initial.clone();
+            *guard = initial;
         }
     }
     STREAMING_ACTIVE.store(true, Ordering::SeqCst);
-    #[cfg(windows)]
-    {
-        crate::pc_audio::unmute_all_app_sessions();
-        apply_live_pc_output(&initial, &data_dir);
-    }
 
     let (out_tx, out_rx) = capture_channel(policy);
     let running = Arc::new(AtomicBool::new(true));
@@ -203,10 +186,7 @@ fn supervisor_loop(
         let sub_flag = worker_stop.clone();
         let tx_clone = out_tx.clone();
         let wait_clone = waiting.clone();
-        let dev_id = cfg
-            .system_device_id
-            .clone()
-            .or_else(|| fallback_device_id.clone());
+        let dev_id = cfg.system_device_id.clone().or_else(|| fallback_device_id.clone());
         let leg_dir = data_dir.clone();
 
         let worker = thread::Builder::new()
@@ -244,31 +224,85 @@ fn run_single_leg(
     waiting: &AtomicBool,
 ) {
     #[cfg(windows)]
-    if cfg.mode != RoutingMode::SystemAll {
+    {
         let journal = crate::session_mute::journal_path(&data_dir);
         crate::session_mute::restore_from_journal(&journal);
-        let plan = crate::win_loopback::FilterPlan {
-            mode: cfg.mode,
-            selected: cfg.selected_apps,
-            excluded: cfg.excluded_apps,
-            exclude_self: false,
-            mute_sessions: false,
-            mute_journal: journal,
-        };
-        crate::win_loopback::run_filtered_loopback(fmt, plan, out_tx, leg_running, waiting);
-        return;
-    }
-    #[cfg(not(windows))]
-    let _ = (&cfg, &data_dir);
 
+        let topo = crate::pc_audio::resolve_sync_topology(device_id.as_deref(), &data_dir).ok();
+        let sync = cfg.local_output == LocalOutput::Sync;
+
+        let _sync_guard = if sync {
+            if let Some(ref t) = topo {
+                let _ = crate::pc_audio::set_mute(Some(&t.physical_id), false, &data_dir);
+                if t.has_virtual_front {
+                    crate::pc_audio::set_enhancer_bridge_mute(&t.physical_id, true, &data_dir);
+                }
+            } else {
+                let _ = crate::pc_audio::set_mute(device_id.as_deref(), false, &data_dir);
+            }
+            crate::pc_audio::unmute_all_app_sessions();
+            let render_id = topo.as_ref().map(|t| t.physical_id.clone()).or_else(|| device_id.clone());
+            Some(crate::local_sync::start(fmt, cfg.sync_delay_ms, render_id))
+        } else {
+            if let Some(ref t) = topo {
+                crate::pc_audio::set_enhancer_bridge_mute(&t.physical_id, false, &data_dir);
+                let _ = crate::pc_audio::set_mute(Some(&t.physical_id), true, &data_dir);
+            } else {
+                let _ = crate::pc_audio::set_mute(device_id.as_deref(), true, &data_dir);
+            }
+            crate::pc_audio::unmute_all_app_sessions();
+            None
+        };
+
+        let has_virtual_front = topo.as_ref().is_some_and(|t| t.has_virtual_front);
+        if cfg.mode != RoutingMode::SystemAll || (sync && !has_virtual_front) {
+            let plan = crate::win_loopback::FilterPlan {
+                mode: cfg.mode,
+                selected: cfg.selected_apps,
+                excluded: cfg.excluded_apps,
+                exclude_self: sync && !has_virtual_front,
+                mute_sessions: false,
+                mute_journal: journal,
+            };
+            crate::win_loopback::run_filtered_loopback(fmt, plan, out_tx, leg_running, waiting);
+            return;
+        }
+
+        let sys_cap_id = topo
+            .and_then(|t| t.system_capture_id)
+            .or(device_id);
+        run_system_loopback_leg(fmt, policy, sys_cap_id, out_tx, leg_running, waiting);
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (&cfg, &data_dir);
+        run_system_loopback_leg(fmt, policy, device_id, out_tx, leg_running, waiting);
+    }
+}
+
+fn run_system_loopback_leg(
+    fmt: CaptureFormat,
+    policy: CapturePolicy,
+    capture_device_id: Option<String>,
+    out_tx: CaptureSender,
+    leg_running: &AtomicBool,
+    waiting: &AtomicBool,
+) {
     waiting.store(false, Ordering::Relaxed);
     let mut eq = crate::dsp_eq::RealtimeEqProcessor::new(fmt.sample_rate);
-    match start_loopback_with_device(fmt, policy, device_id) {
+    match start_loopback_with_device(fmt, policy, capture_device_id) {
         Ok((inner, inner_rx)) => {
             while leg_running.load(Ordering::Relaxed) {
                 match inner_rx.recv_timeout(Duration::from_millis(40)) {
                     Ok(mut frame) => {
                         eq.process_in_place(&mut frame.samples, frame.channels);
+                        #[cfg(windows)]
+                        {
+                            let (sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(frame.samples);
+                            crate::local_sync::feed(&pc_pcm);
+                            frame.samples = sb_pcm;
+                        }
                         if matches!(
                             out_tx.try_send(frame),
                             Err(crossbeam_channel::TrySendError::Disconnected(_))
