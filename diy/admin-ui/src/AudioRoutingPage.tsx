@@ -1,6 +1,6 @@
 // 本页用 T08 设置 / 表单页（PAGE-TEMPLATES.md §T08）
 import { useEffect, useMemo, useState } from "react";
-import { AppWindow, AudioLines, Gauge, Plus, RefreshCw } from "lucide-react";
+import { AppWindow, AudioLines, Gauge, Plus, RefreshCw, Wifi } from "lucide-react";
 import {
   Button,
   Choice,
@@ -17,6 +17,7 @@ import {
   useNotify,
 } from "@ankotti/admin-ui";
 import { AudioAppsPanel } from "./AudioAppsPanel";
+import { StreamQualityPanel } from "./StreamQualityPanel";
 import type {
   AppTarget,
   AudioEndpoint,
@@ -26,12 +27,15 @@ import type {
   LocalOutput,
   RoutingMode,
   RunningAudioApp,
+  StreamQualityMode,
+  StreamQualityPresetInfo,
 } from "./types";
 
 export interface AudioRoutingPageProps {
   routing: DiyRoutingConfig;
   runningApps: RunningAudioApp[];
   presets: LatencyPreset[];
+  qualityPresets: StreamQualityPresetInfo[];
   audioEndpoints: AudioEndpoint[];
   audioOptions: AudioOptions;
   latencyMs: number;
@@ -44,6 +48,7 @@ export interface AudioRoutingPageProps {
   onSaveAudioOptions: (next: AudioOptions) => Promise<void>;
   onRefreshEndpoints: () => Promise<void>;
   onApplyLatency: (ms: number) => Promise<void>;
+  onSelectQuality: (q: StreamQualityMode) => Promise<void>;
   onSaveLocalBuffer: (enabled: boolean) => Promise<void>;
 }
 
@@ -223,6 +228,20 @@ export function AudioRoutingPage(props: AudioRoutingPageProps) {
                   </FormField>
                 </FormSection>
               </Panel>
+            ),
+          },
+          {
+            id: "quality",
+            label: "无线推送音质与弱网抗抖",
+            icon: <Wifi />,
+            content: (
+              <StreamQualityPanel
+                quality={props.routing.stream_quality ?? "lossless"}
+                presets={props.qualityPresets}
+                latencyMs={props.latencyMs}
+                onSelectQuality={props.onSelectQuality}
+                onApplyRecommendedLatency={applyLatencyNow}
+              />
             ),
           },
           {

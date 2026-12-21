@@ -133,6 +133,36 @@ export interface CalibrationReport {
   message: string;
 }
 
+export type StreamQualityMode = "lossless" | "high" | "balanced_wifi" | "weak_wifi";
+
+export interface StreamQualityPresetInfo {
+  id: StreamQualityMode;
+  label: string;
+  bitrate_hint: string;
+  recommended_latency_ms: number;
+  description: string;
+}
+
+export interface SpeakerChannelsConfig {
+  front_left_pct: number;
+  front_left_muted: boolean;
+  center_pct: number;
+  center_muted: boolean;
+  front_right_pct: number;
+  front_right_muted: boolean;
+  subwoofer_pct: number;
+  subwoofer_muted: boolean;
+  surround_pct: number;
+  surround_muted: boolean;
+}
+
+export interface ReceiverVolumeItem {
+  ip: string;
+  port: number;
+  name: string;
+  volume: number;
+}
+
 /** Matches Rust `settings::DiyRoutingConfig` */
 export interface DiyRoutingConfig {
   mode: RoutingMode;
@@ -149,6 +179,8 @@ export interface DiyRoutingConfig {
   saved_hw_volume?: number | null;
   allow_full_volume: boolean;
   software_eq: SoftwareEqConfig;
+  stream_quality: StreamQualityMode;
+  speaker_channels: SpeakerChannelsConfig;
 }
 
 export interface LatencyPreset {
@@ -163,6 +195,7 @@ export interface DiyState {
   running_apps: RunningAudioApp[];
   latency_presets: LatencyPreset[];
   tuning_presets: TuningPresetInfo[];
+  quality_presets?: StreamQualityPresetInfo[];
   pc_audio?: PcAudioState | null;
   microphones?: MicEndpointInfo[];
   metronome_active?: boolean;

@@ -1,12 +1,30 @@
-import { backend } from "./ipc";
+import { invoke } from "@tauri-apps/api/core";
+import { backend, isTauriRuntime } from "./ipc";
+import { previewState } from "./previewMock";
 import {
   groupDevices,
   routesFor,
   type Device,
   type DiyRoutingConfig,
+  type ReceiverVolumeItem,
   type SoundbarStatus,
+  type SpeakerChannelsConfig,
+  type StreamQualityMode,
   type StreamingInfo,
 } from "./types";
+
+export const DEFAULT_SPEAKER_CHANNELS: SpeakerChannelsConfig = {
+  front_left_pct: 100,
+  front_left_muted: false,
+  center_pct: 100,
+  center_muted: false,
+  front_right_pct: 100,
+  front_right_muted: false,
+  subwoofer_pct: 100,
+  subwoofer_muted: false,
+  surround_pct: 100,
+  surround_muted: false,
+};
 
 export const DEFAULT_ROUTING: DiyRoutingConfig = {
   mode: "system_all",
@@ -36,7 +54,70 @@ export const DEFAULT_ROUTING: DiyRoutingConfig = {
     stereo_width: 100,
     loudness: false,
   },
+  stream_quality: "lossless",
+  speaker_channels: { ...DEFAULT_SPEAKER_CHANNELS },
 };
+
+export function hwVolFromAirplayScalar(scalar: number): number {
+  if (scalar <= 0.001) return 0;
+  const db = 20 * Math.log10(Math.min(1, Math.max(0.001, scalar)));
+  return Math.round(Math.max(0, Math.min(100, (1 + db / 30) * 100)));
+}
+
+export async function saveSpeakerChannelsIpc(
+  ch: SpeakerChannelsConfig,
+): Promise<DiyRoutingConfig> {
+  if (!isTauriRuntime()) {
+    previewState.diyConfig = { ...previewState.diyConfig, speaker_channels: { ...ch } };
+    return { ...previewState.diyConfig };
+  }
+  const res = await invoke<{ config: DiyRoutingConfig }>("diy_dispatch", {
+    action: "set_speaker_channels",
+    payload: ch,
+  });
+  return res.config;
+}
+
+export async function triggerSpeakerUnitTestIpc(unit: string): Promise<string> {
+  if (!isTauriRuntime()) return `正在向「${unit}」发射独立声道定位测试音`;
+  const res = await invoke<{ message: string }>("diy_dispatch", {
+    action: "test_speaker_unit",
+    payload: { unit },
+  });
+  return res.message;
+}
+
+export async function setStreamQualityIpc(
+  quality: StreamQualityMode,
+): Promise<DiyRoutingConfig> {
+  if (!isTauriRuntime()) {
+    previewState.diyConfig = { ...previewState.diyConfig, stream_quality: quality };
+    return { ...previewState.diyConfig };
+  }
+  const res = await invoke<{ config: DiyRoutingConfig }>("diy_dispatch", {
+    action: "set_stream_quality",
+    payload: { quality },
+  });
+  return res.config;
+}
+
+export async function fetchReceiverVolumesIpc(): Promise<ReceiverVolumeItem[]> {
+  if (!isTauriRuntime()) {
+    return previewState.activeStreams.map((s) => ({ ...s, volume: previewState.volume }));
+  }
+  return invoke<ReceiverVolumeItem[]>("get_receiver_volumes");
+}
+
+export async function setSingleReceiverVolumeIpc(
+  ip: string,
+  port: number,
+  pct: number,
+  allowFull: boolean,
+): Promise<number> {
+  const scalar = airplayScalarForHwVol(pct, allowFull);
+  if (!isTauriRuntime()) return scalar;
+  return invoke<number>("set_receiver_volume", { ip, port, volume: scalar });
+}
 
 export function airplayScalarForHwVol(pct: number, allowFull = false): number {
   const cap = allowFull ? 100 : 60;

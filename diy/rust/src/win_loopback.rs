@@ -252,15 +252,33 @@ fn spawn_background_scanner(
     (rx, handle)
 }
 
+struct LoopbackDspChain {
+    eq: crate::dsp_eq::RealtimeEqProcessor,
+    channels: crate::speaker_channels::SpeakerChannelProcessor,
+    quality: crate::stream_quality::StreamQualityShaper,
+}
+
+impl LoopbackDspChain {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            eq: crate::dsp_eq::RealtimeEqProcessor::new(sample_rate),
+            channels: crate::speaker_channels::SpeakerChannelProcessor::new(sample_rate),
+            quality: crate::stream_quality::StreamQualityShaper::new(sample_rate),
+        }
+    }
+}
+
 fn send_chunk(
     sender: &CaptureSender,
     mut pcm: Vec<i16>,
     fmt: CaptureFormat,
-    eq: &mut crate::dsp_eq::RealtimeEqProcessor,
+    dsp: &mut LoopbackDspChain,
 ) -> bool {
-    eq.process_in_place(&mut pcm, fmt.channels);
-    let (sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(pcm);
+    dsp.eq.process_in_place(&mut pcm, fmt.channels);
+    let (mut sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(pcm);
     crate::local_sync::feed(&pc_pcm);
+    dsp.channels.process_soundbar_pcm(&mut sb_pcm, fmt.channels);
+    dsp.quality.process_wireless_pcm(&mut sb_pcm, fmt.channels);
     !matches!(
         sender.try_send(CapturedFrame::new(sb_pcm, fmt.channels, fmt.sample_rate)),
         Err(crossbeam_channel::TrySendError::Disconnected(_))
@@ -300,7 +318,7 @@ fn step_single_stream(
     last_real_emit: &mut Instant,
     sender: &CaptureSender,
     fmt: CaptureFormat,
-    eq: &mut crate::dsp_eq::RealtimeEqProcessor,
+    dsp: &mut LoopbackDspChain,
 ) -> bool {
     let s = streams.values_mut().next().unwrap();
     let wait_res = unsafe { WaitForSingleObject(s.event.0, 8) };
@@ -312,13 +330,13 @@ fn step_single_stream(
         while s.samples.len() >= samples_per_chunk {
             let chunk: Vec<i16> = s.samples.drain(..samples_per_chunk).collect();
             *last_real_emit = Instant::now();
-            if !send_chunk(sender, chunk, fmt, eq) {
+            if !send_chunk(sender, chunk, fmt, dsp) {
                 return false;
             }
         }
-    } else if last_real_emit.elapsed() >= Duration::from_millis(32) {
-        *last_real_emit = Instant::now() - Duration::from_millis(24);
-        if !send_chunk(sender, vec![0i16; samples_per_chunk], fmt, eq) {
+    } else if last_real_emit.elapsed() >= Duration::from_millis(160) {
+        *last_real_emit = Instant::now() - Duration::from_millis(152);
+        if !send_chunk(sender, vec![0i16; samples_per_chunk], fmt, dsp) {
             return false;
         }
     }
@@ -335,7 +353,7 @@ fn step_mixed_streams(
     mix_buf: &mut [i64],
     sender: &CaptureSender,
     fmt: CaptureFormat,
-    eq: &mut crate::dsp_eq::RealtimeEqProcessor,
+    dsp: &mut LoopbackDspChain,
 ) -> bool {
     let mut failed_keys = Vec::new();
     for (&k, s) in streams.iter_mut() {
@@ -377,7 +395,7 @@ fn step_mixed_streams(
             .iter()
             .map(|&v| v.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
             .collect();
-        if !send_chunk(sender, out, fmt, eq) {
+        if !send_chunk(sender, out, fmt, dsp) {
             return false;
         }
     }
@@ -402,7 +420,7 @@ pub fn run_filtered_loopback(
     let channels = usize::from(fmt.channels);
     let samples_per_chunk = CHUNK_FRAMES * channels;
     let period = Duration::from_secs_f64(CHUNK_FRAMES as f64 / f64::from(fmt.sample_rate));
-    let mut eq = crate::dsp_eq::RealtimeEqProcessor::new(fmt.sample_rate);
+    let mut dsp = LoopbackDspChain::new(fmt.sample_rate);
     let mut streams: HashMap<StreamKey, ProcStream> = HashMap::new();
     if let Ok(initial) = scan_rx.recv_timeout(Duration::from_millis(250)) {
         sync_desired_streams(&mut streams, initial, fmt, running);
@@ -427,7 +445,7 @@ pub fn run_filtered_loopback(
                 &mut last_real_emit,
                 &sender,
                 fmt,
-                &mut eq,
+                &mut dsp,
             )
         } else {
             step_mixed_streams(
@@ -439,7 +457,7 @@ pub fn run_filtered_loopback(
                 &mut mix_buf,
                 &sender,
                 fmt,
-                &mut eq,
+                &mut dsp,
             )
         };
         if !keep_going {

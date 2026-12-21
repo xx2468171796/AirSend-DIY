@@ -1,4 +1,4 @@
-import { AppWindow, SlidersHorizontal, Sparkles } from "lucide-react";
+import { AppWindow, Sparkles, Speaker } from "lucide-react";
 import {
   Button,
   ButtonGroup,
@@ -17,6 +17,8 @@ import type {
   PcAudioState,
   RoutingMode,
   SoundbarStatus,
+  StreamQualityMode,
+  StreamQualityPresetInfo,
   TuningPresetInfo,
 } from "./types";
 
@@ -28,6 +30,7 @@ export function DualVolumeMasterPanel(props: {
   localOutput: LocalOutput;
   routing: DiyRoutingConfig;
   tuningPresets: TuningPresetInfo[];
+  qualityPresets: StreamQualityPresetInfo[];
   soundbar: SoundbarStatus | undefined;
   calibrating: boolean;
   metronomeActive: boolean;
@@ -45,6 +48,7 @@ export function DualVolumeMasterPanel(props: {
   onToggleMetronome: (enabled: boolean) => Promise<void>;
   onQuickRoutingChange: (mode: RoutingMode) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
+  onSelectQuality: (q: StreamQualityMode) => Promise<void>;
   onNavigate: (tabId: string) => void;
 }) {
   const outputSelectorValue = !props.streaming
@@ -74,11 +78,11 @@ export function DualVolumeMasterPanel(props: {
           </Button>
           <Button size="sm" variant="outline" onClick={() => props.onNavigate("routing")}>
             <AppWindow />
-            选择播放软件 ({props.routing.selected_apps.length})
+            选软件与音质 ({props.routing.selected_apps.length})
           </Button>
           <Button size="sm" onClick={() => props.onNavigate("soundbar")}>
-            <SlidersHorizontal />
-            打开全能调音台
+            <Speaker />
+            分音箱控制与调音台
           </Button>
         </>
       }
@@ -262,6 +266,22 @@ export function DualVolumeMasterPanel(props: {
                 ? [{ value: "custom", label: "自定义均衡与低音炮曲线（前往调音台微调）" }]
                 : []),
             ]}
+          />
+        </FormField>
+
+        <FormField
+          label="无线推送音质 / 弱网抗卡顿档位（实时秒切）"
+          htmlFor="quick-quality-choice"
+          hint="默认 CD 级 16-bit 真无损；若 Wi-Fi 信号差可降档缩小 30%–65% 无线包体积防断流（不影响本机音质）"
+        >
+          <Choice
+            label="无线推送音质档位"
+            value={props.routing.stream_quality ?? "lossless"}
+            onChange={(val) => void props.onSelectQuality(val as StreamQualityMode)}
+            options={props.qualityPresets.map((p) => ({
+              value: p.id,
+              label: `${p.label}（${p.bitrate_hint}）`,
+            }))}
           />
         </FormField>
 

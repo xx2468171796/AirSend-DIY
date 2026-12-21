@@ -4,18 +4,24 @@ import {
   DEFAULT_ROUTING,
   airplayScalarForHwVol,
   commitSoundbarVolume,
+  fetchReceiverVolumesIpc,
   pushLiveSoundbarVolume,
+  saveSpeakerChannelsIpc,
+  setSingleReceiverVolumeIpc,
+  setStreamQualityIpc,
+  triggerSpeakerUnitTestIpc,
   tryReconnectRememberedDevice,
 } from "./airSendHelpers";
 import { backend } from "./ipc";
-import { PREVIEW_PRESETS, PREVIEW_TUNING_PRESETS } from "./previewMock";
+import { PREVIEW_PRESETS, PREVIEW_QUALITY_PRESETS, PREVIEW_TUNING_PRESETS } from "./previewMock";
 import {
   groupDevices, primaryIpOf, routesFor,
   type ActivityEntry, type AudioEndpoint, type AudioOptions, type CalibrationReport,
   type Device, type DiyRoutingConfig, type LatencyPreset, type LocalOutput,
-  type MicEndpointInfo, type PcAudioState, type RoutingMode, type RunningAudioApp,
-  type SessionStatus, type SoftwareEqConfig, type SoundbarCommandPayload,
-  type SoundbarStatus, type StreamingInfo, type TuningPresetInfo,
+  type MicEndpointInfo, type PcAudioState, type ReceiverVolumeItem, type RoutingMode,
+  type RunningAudioApp, type SessionStatus, type SoftwareEqConfig,
+  type SoundbarCommandPayload, type SoundbarStatus, type SpeakerChannelsConfig,
+  type StreamQualityMode, type StreamQualityPresetInfo, type StreamingInfo, type TuningPresetInfo,
 } from "./types";
 
 export function useAirSendState() {
@@ -44,6 +50,8 @@ export function useAirSendState() {
   const [runningApps, setRunningApps] = useState<RunningAudioApp[]>([]);
   const [presets, setPresets] = useState<LatencyPreset[]>(PREVIEW_PRESETS);
   const [tuningPresets, setTuningPresets] = useState<TuningPresetInfo[]>(PREVIEW_TUNING_PRESETS);
+  const [qualityPresets, setQualityPresets] = useState<StreamQualityPresetInfo[]>(PREVIEW_QUALITY_PRESETS);
+  const [receiverVolumes, setReceiverVolumes] = useState<ReceiverVolumeItem[]>([]);
   const [microphones, setMicrophones] = useState<MicEndpointInfo[]>([]);
   const [metronomeActive, setMetronomeActive] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
@@ -88,6 +96,11 @@ export function useAirSendState() {
     if (!live.data) return;
     setActiveStreams(live.data.streams);
     setSessionStatus(live.data.session);
+    if (live.data.streams.length > 0) {
+      void fetchReceiverVolumesIpc().then(setReceiverVolumes).catch(() => {});
+    } else {
+      setReceiverVolumes([]);
+    }
   }, [live.data]);
 
   const startDiscoveryScan = useCallback(async () => {
@@ -167,6 +180,7 @@ export function useAirSendState() {
       setRouting(diy.config); setRunningApps(diy.running_apps);
       if (diy.latency_presets.length > 0) setPresets(diy.latency_presets);
       if (diy.tuning_presets?.length) setTuningPresets(diy.tuning_presets);
+      if (diy.quality_presets?.length) setQualityPresets(diy.quality_presets);
       if (diy.pc_audio) setPcAudio(diy.pc_audio);
       if (diy.microphones) setMicrophones(diy.microphones);
       if (typeof diy.metronome_active === "boolean") setMetronomeActive(diy.metronome_active);
@@ -368,6 +382,36 @@ export function useAirSendState() {
 
   const handleSaveSoftwareEq = async (eq: SoftwareEqConfig) => setRouting(await backend.saveSoftwareEq(eq));
 
+  const handleSaveSpeakerChannels = async (ch: SpeakerChannelsConfig) => {
+    setRouting(await saveSpeakerChannelsIpc(ch));
+  };
+
+  const handleTestSpeakerUnit = async (unit: string) => {
+    const msg = await triggerSpeakerUnitTestIpc(unit);
+    appendLog(msg, "9.1.4 声道分控"); notify(msg);
+  };
+
+  const handleSetStreamQuality = async (q: StreamQualityMode) => {
+    const saved = await setStreamQualityIpc(q);
+    setRouting(saved);
+    const label = qualityPresets.find((p) => p.id === q)?.label ?? q;
+    appendLog(`无线推送音质已切换为：${label}`); notify(`无线推送音质已切换：「${label}」`);
+  };
+
+  const handleSingleReceiverVolume = async (ip: string, port: number, pct: number) => {
+    await setSingleReceiverVolumeIpc(ip, port, pct, routing.allow_full_volume);
+    setReceiverVolumes(await fetchReceiverVolumesIpc().catch(() => []));
+    notify(`已单独调整音箱 (${ip}) 音量为 ${pct}%`);
+  };
+
+  const handleDisconnectReceiver = async (ip: string, port: number) => {
+    if (activeStreams.length <= 1) { await handleStopAll(); return; }
+    await backend.removeStreaming(ip, port);
+    setActiveStreams(await backend.listStreaming());
+    setReceiverVolumes(await fetchReceiverVolumesIpc().catch(() => []));
+    notify(`已单独断开音箱 ${ip}`);
+  };
+
   const handleApplyTuningPreset = async (presetId: string) => {
     const res = await backend.applyTuningPreset(presetId);
     setRouting(res.config);
@@ -416,14 +460,16 @@ export function useAirSendState() {
     latencyMs, multiDevice, setMultiDevice, autoReconnect, setAutoReconnect,
     localBuffer, setLocalBuffer, audioEndpoints, setAudioEndpoints, audioOptions,
     routing, setRouting, runningApps, setRunningApps, presets, tuningPresets,
-    microphones, metronomeActive, calibrating, lastCalibration,
+    qualityPresets, receiverVolumes, microphones, metronomeActive, calibrating, lastCalibration,
     soundbar, setSoundbar, targetSoundbarIp, setTargetSoundbarIp, sessionStatus,
     diagnosticsJson, setDiagnosticsJson, logs, appendLog, live, syncKnownDevices,
     startDiscoveryScan, refreshSoundbar, handleConnect, handleDisconnect, handleStopAll,
     handleSoundbarVolumeDrag, handleSoundbarVolumeCommit, handlePcVolumeDrag,
     handlePcVolumeCommit, handlePcMuteChange, handleLocalOutputChange,
     handleSyncDelayDrag, handleSyncDelayCommit, handleAutoCalibrate, handleToggleMetronome,
-    handleQuickRouting, handleSaveRouting, handleSaveSoftwareEq, handleApplyTuningPreset,
+    handleQuickRouting, handleSaveRouting, handleSaveSoftwareEq, handleSaveSpeakerChannels,
+    handleTestSpeakerUnit, handleSetStreamQuality, handleSingleReceiverVolume,
+    handleDisconnectReceiver, handleApplyTuningPreset,
     handleApplyLatency, handleSaveAudioOptions, handleSoundbarCmd,
   };
 }

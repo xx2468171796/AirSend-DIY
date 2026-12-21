@@ -15,7 +15,8 @@ import { GroupStreamDialog, ManualDeviceDialog } from "./SpeakerDialogs";
 import {
   primaryIpOf, type CalibrationReport, type Device, type DeviceKind, type DiyRoutingConfig,
   type LocalOutput, type PcAudioState, type RoutingMode,
-  type SoundbarStatus, type StreamingInfo, type TuningPresetInfo,
+  type SoundbarStatus, type StreamQualityMode, type StreamQualityPresetInfo,
+  type StreamingInfo, type TuningPresetInfo,
 } from "./types";
 
 const KIND_LABELS: Record<DeviceKind, string> = {
@@ -45,6 +46,7 @@ export interface SpeakersPageProps {
   autoReconnect: boolean;
   routing: DiyRoutingConfig;
   tuningPresets: TuningPresetInfo[];
+  qualityPresets: StreamQualityPresetInfo[];
   soundbar: SoundbarStatus | undefined;
   calibrating: boolean;
   metronomeActive: boolean;
@@ -69,6 +71,7 @@ export interface SpeakersPageProps {
   onAutoCalibrate: () => Promise<void>;
   onToggleMetronome: (enabled: boolean) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
+  onSelectQuality: (q: StreamQualityMode) => Promise<void>;
   onQuickRoutingChange: (mode: RoutingMode, ensureExe?: string) => Promise<void>;
   onAddManualDevice: (ip: string, port: number | null, name: string | null) => Promise<void>;
   onStartGroup: (firstId: string, secondId: string) => Promise<void>;
@@ -358,6 +361,7 @@ export function SpeakersPage(props: SpeakersPageProps) {
           localOutput={props.localOutput}
           routing={props.routing}
           tuningPresets={props.tuningPresets}
+          qualityPresets={props.qualityPresets}
           soundbar={props.soundbar}
           calibrating={props.calibrating}
           metronomeActive={props.metronomeActive}
@@ -375,6 +379,7 @@ export function SpeakersPage(props: SpeakersPageProps) {
           onToggleMetronome={props.onToggleMetronome}
           onQuickRoutingChange={props.onQuickRoutingChange}
           onApplyTuningPreset={props.onApplyTuningPreset}
+          onSelectQuality={props.onSelectQuality}
           onNavigate={props.onNavigate}
         />
 

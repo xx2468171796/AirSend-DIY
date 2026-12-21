@@ -33,7 +33,9 @@
 
 - `diy/rust/src/soundbar_control.rs`: TCL Q95K `:8080` StreamSDK 硬件直控客户端、音量记忆与 AirPlay dB 曲线映射。
 - `diy/rust/src/dsp_eq.rs`: 64 位实时 Biquad 参量均衡器、低音炮增强、M/S 声场扩展与 8 种预设模式。
-- `diy/rust/src/local_sync.rs`: 电脑本机 `0–2000 ms` 动态延迟同步渲染引擎与木鱼同步校准节拍器。
+- `diy/rust/src/local_sync.rs`: 电脑本机 `0–2000 ms` 零卡顿动态延迟同步渲染引擎（80ms 硬件缓冲 + ±55ms 防抖死区 + 平滑微重采样/交叉淡化）与木鱼同步校准节拍器。
+- `diy/rust/src/speaker_channels.rs`: 多音箱及 9.1.4 回音壁五组声道单元（左前/中置/右前/115Hz 无线低音炮/反相无线后环绕）独立音量、单独静音与单音箱定位试音矩阵。
+- `diy/rust/src/stream_quality.rs`: 无线推送音质与弱网 Wi-Fi 四档动态码率/包体积优化器（`lossless` / `high` / `balanced_wifi` / `weak_wifi`，单包缩小 30%–65%）。
 - `diy/rust/src/auto_calibrate.rs`: 线性调频 Chirp 扫频信号生成与麦克风匹配滤波自动声学校准。
 - `diy/rust/src/win_loopback.rs`: Windows 10/11 `ActivateAudioInterfaceAsync` 进程级 WASAPI Loopback 捕获。
 - `diy/rust/src/multi_capture.rs`: 整机 / 指定软件独播 / 排除打扰软件 播放中零断连热切换器。
@@ -52,5 +54,8 @@
 - `apply_tuning_preset`: `{ preset: "reference" | "hifi_music" | "super_bass" | "vocal" | "cinema" | "rock" | "electronic" | "night" }` 实时切换调音模式。
 - `save_software_eq`: `{ eq: SoftwareEqConfig }` 实时更新 5 段 EQ、低音炮、高音与声场宽度。
 - `set_sync_delay`: `{ sync_delay_ms: 0..2000, airplay_latency_ms?: 250..2000 }` 实时调整双端同步延迟。
+- `set_speaker_channels`: `SpeakerChannelsConfig` 实时独立调节左前/中置/右前/无线低音炮/无线后环绕各单元音量与静音。
+- `test_speaker_unit`: `{ unit: "front_left" | "center" | "front_right" | "subwoofer" | "surround" }` 发射 1.1 秒单只音箱方位测试音。
+- `set_stream_quality`: `{ quality: "lossless" | "high" | "balanced_wifi" | "weak_wifi" }` 播放中零断连切换无线音质与弱网抗抖档位。
 - `auto_calibrate_sync`: `{ mic_id?: string | null, airplay_latency_ms?: number }` 运行麦克风自动声学校准。
 - `toggle_sync_metronome`: `{ enabled: boolean }` 开关双端同步对齐木鱼节拍音。

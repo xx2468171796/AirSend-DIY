@@ -9,9 +9,41 @@ import type {
   RunningAudioApp,
   SoundbarCommandPayload,
   SoundbarStatus,
+  StreamQualityPresetInfo,
   StreamingInfo,
   TuningPresetInfo,
 } from "./types";
+
+export const PREVIEW_QUALITY_PRESETS: StreamQualityPresetInfo[] = [
+  {
+    id: "lossless",
+    label: "原盘真无损 (CD 级 16-bit)",
+    bitrate_hint: "~950 kbps · 100% 无损",
+    recommended_latency_ms: 320,
+    description: "44.1kHz/16-bit Apple ALAC 零压缩损失直通，音质超越蓝牙 3 倍以上（Wi-Fi 良好首选）",
+  },
+  {
+    id: "high",
+    label: "高清抗抖档 (14-bit 精简)",
+    bitrate_hint: "~620 kbps · 包体积 -30%",
+    recommended_latency_ms: 450,
+    description: "TPDF 抖动 14-bit + 18kHz 滤波，听感与无损几乎无差别，适合轻度隔墙或多设备用网",
+  },
+  {
+    id: "balanced_wifi",
+    label: "弱网流畅档 (12-bit 省流)",
+    bitrate_hint: "~420 kbps · 包体积 -50%",
+    recommended_latency_ms: 600,
+    description: "12-bit + 14.5kHz 频宽收敛，无线数据包体积减半，显著降低信道抢占导致的丢包重传",
+  },
+  {
+    id: "weak_wifi",
+    label: "极弱信号保连档 (高抗丢包)",
+    bitrate_hint: "~260 kbps · 包体积 -65%",
+    recommended_latency_ms: 1200,
+    description: "10-bit 窄声场高压缩相关性编码，单包缩小至 ~350 字节，远距穿墙或路由器拥堵也能稳连不断音",
+  },
+];
 
 export const PREVIEW_PRESETS: LatencyPreset[] = [
   {
@@ -213,6 +245,19 @@ export const previewState = {
       balance: 0,
       stereo_width: 115,
       loudness: true,
+    },
+    stream_quality: "lossless",
+    speaker_channels: {
+      front_left_pct: 100,
+      front_left_muted: false,
+      center_pct: 100,
+      center_muted: false,
+      front_right_pct: 100,
+      front_right_muted: false,
+      subwoofer_pct: 100,
+      subwoofer_muted: false,
+      surround_pct: 100,
+      surround_muted: false,
     },
   } as DiyRoutingConfig,
   runningApps: [

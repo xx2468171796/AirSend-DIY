@@ -3,6 +3,7 @@ pub mod auto_calibrate;
 pub mod dsp_eq;
 pub mod guard;
 pub mod hooks;
+pub mod ipc_actions;
 pub mod latency;
 #[cfg(windows)]
 pub mod local_sync;
@@ -13,6 +14,8 @@ pub mod pc_audio;
 pub mod session_mute;
 pub mod settings;
 pub mod soundbar_control;
+pub mod speaker_channels;
+pub mod stream_quality;
 #[cfg(feature = "tauri-host")]
 pub mod tauri_host;
 #[cfg(windows)]

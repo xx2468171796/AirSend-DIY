@@ -34,6 +34,8 @@ fn needs_leg_restart(old: &DiyRoutingConfig, next: &DiyRoutingConfig) -> bool {
 
 pub fn notify_routing_changed(new_cfg: DiyRoutingConfig) {
     crate::dsp_eq::update_live_eq(new_cfg.software_eq.clone());
+    crate::speaker_channels::update_live_channels(new_cfg.speaker_channels.clone());
+    crate::stream_quality::set_live_quality(new_cfg.stream_quality);
     #[cfg(windows)]
     crate::local_sync::set_delay_ms(new_cfg.sync_delay_ms);
 
@@ -121,6 +123,8 @@ pub fn start_hot_switch_capture(
     let initial = crate::settings::load_config(&data_dir);
     crate::dsp_eq::set_soundbar_muted(false);
     crate::dsp_eq::update_live_eq(initial.software_eq.clone());
+    crate::speaker_channels::update_live_channels(initial.speaker_channels.clone());
+    crate::stream_quality::set_live_quality(initial.stream_quality);
     #[cfg(windows)]
     crate::local_sync::set_delay_ms(initial.sync_delay_ms);
 
@@ -291,6 +295,8 @@ fn run_system_loopback_leg(
 ) {
     waiting.store(false, Ordering::Relaxed);
     let mut eq = crate::dsp_eq::RealtimeEqProcessor::new(fmt.sample_rate);
+    let mut ch_proc = crate::speaker_channels::SpeakerChannelProcessor::new(fmt.sample_rate);
+    let mut q_shaper = crate::stream_quality::StreamQualityShaper::new(fmt.sample_rate);
     match start_loopback_with_device(fmt, policy, capture_device_id) {
         Ok((inner, inner_rx)) => {
             while leg_running.load(Ordering::Relaxed) {
@@ -299,9 +305,16 @@ fn run_system_loopback_leg(
                         eq.process_in_place(&mut frame.samples, frame.channels);
                         #[cfg(windows)]
                         {
-                            let (sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(frame.samples);
+                            let (mut sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(frame.samples);
                             crate::local_sync::feed(&pc_pcm);
+                            ch_proc.process_soundbar_pcm(&mut sb_pcm, frame.channels);
+                            q_shaper.process_wireless_pcm(&mut sb_pcm, frame.channels);
                             frame.samples = sb_pcm;
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            ch_proc.process_soundbar_pcm(&mut frame.samples, frame.channels);
+                            q_shaper.process_wireless_pcm(&mut frame.samples, frame.channels);
                         }
                         if matches!(
                             out_tx.try_send(frame),

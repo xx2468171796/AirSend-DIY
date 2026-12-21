@@ -1,6 +1,6 @@
 // 本页用 T08 设置 / 表单页（PAGE-TEMPLATES.md §T08）
 import { useEffect, useState } from "react";
-import { Activity, Monitor, Power, RefreshCw, SlidersHorizontal, Volume2 } from "lucide-react";
+import { Activity, Monitor, Power, RefreshCw, SlidersHorizontal, Speaker, Volume2 } from "lucide-react";
 import {
   Button,
   CopyableValue,
@@ -24,21 +24,27 @@ import {
 } from "@ankotti/admin-ui";
 import { SoundbarEqSection } from "./SoundbarEqSection";
 import { SoundbarVolumeSection } from "./SoundbarVolumeSection";
+import { SpeakerChannelsPanel } from "./SpeakerChannelsPanel";
 import type {
   CalibrationReport,
   DiyRoutingConfig,
   LocalOutput,
   MicEndpointInfo,
   PcAudioState,
+  ReceiverVolumeItem,
   SoftwareEqConfig,
   SoundbarCommandPayload,
   SoundbarStatus,
+  SpeakerChannelsConfig,
+  StreamingInfo,
   TuningPresetInfo,
 } from "./types";
 
 export interface SoundbarPageProps {
   status: SoundbarStatus | undefined;
   streaming: boolean;
+  activeStreams: StreamingInfo[];
+  receiverVolumes: ReceiverVolumeItem[];
   volumePct: number;
   allowFullVolume: boolean;
   pcAudio: PcAudioState;
@@ -67,6 +73,10 @@ export interface SoundbarPageProps {
   onSaveAutoSyncTrack: (enabled: boolean) => Promise<void>;
   onSaveCalibrationMic: (micId: string | null) => Promise<void>;
   onSaveSoftwareEq: (next: SoftwareEqConfig) => Promise<void>;
+  onSaveSpeakerChannels: (next: SpeakerChannelsConfig) => Promise<void>;
+  onTestSpeakerUnit: (unit: string) => Promise<void>;
+  onSingleReceiverVolume: (ip: string, port: number, pct: number) => Promise<void>;
+  onDisconnectReceiver: (ip: string, port: number) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
   onCommand: (cmd: SoundbarCommandPayload) => Promise<SoundbarStatus>;
 }
@@ -157,6 +167,31 @@ export function SoundbarPage(props: SoundbarPageProps) {
       <SideNavLayout
         label="回音壁遥控与调音分节"
         sections={[
+          {
+            id: "channels",
+            label: "单独控制每个音箱与声道",
+            icon: <Speaker />,
+            content: (
+              <SpeakerChannelsPanel
+                streaming={props.streaming}
+                activeStreams={props.activeStreams}
+                receiverVolumes={props.receiverVolumes}
+                primaryVolumePct={props.volumePct}
+                volMax={volMax}
+                pcAudio={props.pcAudio}
+                channels={props.routing.speaker_channels}
+                onPcVolumeDrag={props.onPcVolumeDrag}
+                onPcVolumeCommit={props.onPcVolumeCommit}
+                onPcMuteChange={props.onPcMuteChange}
+                onPrimaryVolumeDrag={props.onVolumeDrag}
+                onPrimaryVolumeCommit={props.onVolumeCommit}
+                onSingleReceiverVolume={props.onSingleReceiverVolume}
+                onDisconnectReceiver={props.onDisconnectReceiver}
+                onSaveChannels={props.onSaveSpeakerChannels}
+                onTestUnit={props.onTestSpeakerUnit}
+              />
+            ),
+          },
           {
             id: "eq",
             label: "8 大调音模式与均衡器",

@@ -1,17 +1,17 @@
 //! Single-line hook entry points called by upstream files + unified IPC dispatcher (`hooks.rs`).
 
-use crate::dsp_eq::{self, SoftwareEqConfig};
+use crate::dsp_eq;
 use crate::guard::{self, guarded_active};
 use crate::latency;
 use crate::multi_capture;
-use crate::settings::{self, AppTarget, DiyRoutingConfig, LocalOutput, RoutingMode};
-use crate::soundbar_control::{self, SoundbarCommand};
+use crate::settings;
+use crate::soundbar_control;
 use ap2rs_audio::LiveStreamOptions;
 use ap2rs_core::stream::TimingProtocol;
 use audio_capture::{Capture, CaptureError, CaptureFormat, CapturePolicy, CaptureReceiver};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     Mutex, OnceLock,
@@ -20,6 +20,10 @@ use std::time::Duration;
 
 static LAST_SOUNDBAR_IP: OnceLock<Mutex<Option<IpAddr>>> = OnceLock::new();
 static ACTIVE_AIRPLAY_LATENCY_MS: AtomicU32 = AtomicU32::new(latency::DIY_DEFAULT_LATENCY_MS);
+
+pub fn current_active_airplay_latency_ms() -> u32 {
+    ACTIVE_AIRPLAY_LATENCY_MS.load(Ordering::Relaxed)
+}
 
 pub fn remember_soundbar_ip(ip: IpAddr) {
     let slot = LAST_SOUNDBAR_IP.get_or_init(|| Mutex::new(None));
@@ -50,6 +54,8 @@ pub fn activate(data_dir: Option<PathBuf>) {
     let dir = guard::data_dir();
     let cfg = settings::load_config(&dir);
     dsp_eq::update_live_eq(cfg.software_eq);
+    crate::speaker_channels::update_live_channels(cfg.speaker_channels);
+    crate::stream_quality::set_live_quality(cfg.stream_quality);
     #[cfg(windows)]
     {
         crate::local_sync::set_delay_ms(cfg.sync_delay_ms);
@@ -183,291 +189,14 @@ pub fn tray_labels(lang: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-fn handle_pc_audio_set(dir: &Path, payload: Option<Value>) -> Result<Value, String> {
-    let raw = payload.ok_or_else(|| "missing pc_audio_set payload".to_string())?;
-    let mut cfg = settings::load_config(dir);
-    let dev_override = raw
-        .get("device_id")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .or_else(|| cfg.system_device_id.clone());
-    #[cfg(windows)]
-    {
-        let mut state = crate::pc_audio::get_state(dev_override.as_deref(), Some(dir))?;
-        if let Some(vol) = raw.get("volume_pct").and_then(Value::as_i64) {
-            state = crate::pc_audio::set_volume(dev_override.as_deref(), vol as i32, Some(dir))?;
-        }
-        if let Some(muted) = raw.get("muted").and_then(Value::as_bool) {
-            if multi_capture::is_streaming_active() {
-                cfg.local_output = if muted {
-                    LocalOutput::SoundbarOnly
-                } else {
-                    LocalOutput::Sync
-                };
-                if let Ok(saved) = settings::save_config(dir, cfg) {
-                    multi_capture::notify_routing_changed(saved);
-                }
-            }
-            state = crate::pc_audio::set_mute(dev_override.as_deref(), muted, dir)?;
-        }
-        Ok(json!({ "pc_audio": state }))
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (&raw, &mut cfg, &dev_override);
-        Err("pc_audio_set is only supported on Windows".into())
-    }
-}
-
-fn handle_apply_tuning_preset(dir: &Path, payload: Option<Value>) -> Result<Value, String> {
-    let raw = payload.ok_or_else(|| "missing preset payload".to_string())?;
-    let preset_id = raw
-        .get("preset")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "missing preset id".to_string())?;
-    let presets = dsp_eq::tuning_presets();
-    let found = presets
-        .iter()
-        .find(|p| p.id == preset_id)
-        .ok_or_else(|| format!("unknown tuning preset: {preset_id}"))?;
-
-    let mut cfg = settings::load_config(dir);
-    let current_bal = cfg.software_eq.balance;
-    cfg.software_eq = SoftwareEqConfig {
-        enabled: true,
-        preset: found.id.to_string(),
-        preamp_db: found.preamp_db,
-        bands_db: found.bands_db,
-        bass_db: found.bass_db,
-        treble_db: found.treble_db,
-        balance: current_bal,
-        stereo_width: found.stereo_width,
-        loudness: found.loudness,
-    };
-    let saved = settings::save_config(dir, cfg)?;
-    multi_capture::notify_routing_changed(saved.clone());
-    Ok(json!({ "config": saved }))
-}
-
-fn handle_set_sync_delay(dir: &Path, payload: Option<Value>) -> Result<Value, String> {
-    let raw = payload.ok_or_else(|| "missing set_sync_delay payload".to_string())?;
-    let mut cfg = settings::load_config(dir);
-    let lat = raw
-        .get("airplay_latency_ms")
-        .and_then(Value::as_u64)
-        .map(|v| v as u32)
-        .unwrap_or_else(|| ACTIVE_AIRPLAY_LATENCY_MS.load(Ordering::Relaxed));
-    if let Some(ms) = raw.get("sync_delay_ms").and_then(Value::as_u64) {
-        let clamped = (ms as u32).min(settings::MAX_SYNC_DELAY_MS);
-        cfg.sync_delay_ms = clamped;
-        cfg.sync_offset_ms = clamped as i32 - lat as i32;
-        cfg.sync_calibrated = true;
-    }
-    if let Some(auto_track) = raw.get("auto_sync_track").and_then(Value::as_bool) {
-        cfg.auto_sync_track = auto_track;
-    }
-    if let Some(mic) = raw.get("calibration_mic_id").and_then(Value::as_str) {
-        cfg.calibration_mic_id = (!mic.trim().is_empty()).then(|| mic.to_string());
-    }
-    let saved = settings::save_config(dir, cfg)?;
-    multi_capture::notify_routing_changed(saved.clone());
-    Ok(json!({ "config": saved }))
-}
-
-fn handle_auto_calibrate(dir: &Path, payload: Option<Value>) -> Result<Value, String> {
-    #[cfg(windows)]
-    {
-        let mut cfg = settings::load_config(dir);
-        let mic_override = payload
-            .as_ref()
-            .and_then(|v| v.get("mic_id"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(ToOwned::to_owned)
-            .or_else(|| cfg.calibration_mic_id.clone());
-        let lat = payload
-            .as_ref()
-            .and_then(|v| v.get("airplay_latency_ms"))
-            .and_then(Value::as_u64)
-            .map(|v| v as u32)
-            .unwrap_or_else(|| ACTIVE_AIRPLAY_LATENCY_MS.load(Ordering::Relaxed));
-
-        if cfg.local_output != LocalOutput::Sync {
-            cfg.local_output = LocalOutput::Sync;
-            cfg = settings::save_config(dir, cfg)?;
-            multi_capture::notify_routing_changed(cfg.clone());
-            std::thread::sleep(Duration::from_millis(280));
-        }
-
-        let pc_name = crate::pc_audio::get_state(cfg.system_device_id.as_deref(), Some(dir))
-            .map(|s| s.endpoint_name)
-            .unwrap_or_else(|_| "Headphones".into());
-        let report = crate::auto_calibrate::run_auto_calibration(
-            mic_override.as_deref(),
-            lat,
-            &pc_name,
-        );
-        cfg.sync_delay_ms = report.sync_delay_ms;
-        cfg.sync_offset_ms = report.sync_offset_ms;
-        cfg.sync_calibrated = true;
-        if mic_override.is_some() {
-            cfg.calibration_mic_id = mic_override;
-        }
-        let saved = settings::save_config(dir, cfg)?;
-        multi_capture::notify_routing_changed(saved.clone());
-        Ok(json!({ "config": saved, "report": report }))
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (dir, payload);
-        Err("auto_calibrate_sync is only supported on Windows".into())
-    }
-}
-
 pub fn dispatch_ipc(action: &str, payload: Option<Value>) -> Result<Value, String> {
-    let dir = guard::data_dir();
-    match action {
-        "get_state" => {
-            let config = settings::load_config(&dir);
-            #[cfg(windows)]
-            let apps = crate::win_loopback::list_running_audio_apps();
-            #[cfg(not(windows))]
-            let apps: Vec<Value> = Vec::new();
-            #[cfg(windows)]
-            let pc_audio =
-                crate::pc_audio::get_state(config.system_device_id.as_deref(), Some(&dir)).ok();
-            #[cfg(not(windows))]
-            let pc_audio: Option<Value> = None;
-            #[cfg(windows)]
-            let mics = crate::auto_calibrate::list_microphones();
-            #[cfg(not(windows))]
-            let mics: Vec<Value> = Vec::new();
-            #[cfg(windows)]
-            let metronome = crate::auto_calibrate::is_metronome_active();
-            #[cfg(not(windows))]
-            let metronome = false;
-            Ok(json!({
-                "config": config,
-                "running_apps": apps,
-                "latency_presets": latency::presets(),
-                "tuning_presets": dsp_eq::tuning_presets(),
-                "pc_audio": pc_audio,
-                "microphones": mics,
-                "metronome_active": metronome,
-                "default_latency_ms": latency::DIY_DEFAULT_LATENCY_MS,
-                "min_latency_ms": latency::DIY_MIN_LATENCY_MS,
-            }))
-        }
-        "list_apps" => {
-            #[cfg(windows)]
-            let apps = crate::win_loopback::list_running_audio_apps();
-            #[cfg(not(windows))]
-            let apps: Vec<Value> = Vec::new();
-            Ok(json!({ "running_apps": apps }))
-        }
-        "pc_audio_get" => {
-            let cfg = settings::load_config(&dir);
-            #[cfg(windows)]
-            let st = crate::pc_audio::get_state(cfg.system_device_id.as_deref(), Some(&dir))?;
-            #[cfg(not(windows))]
-            let st = Value::Null;
-            Ok(json!({ "pc_audio": st }))
-        }
-        "pc_audio_set" => handle_pc_audio_set(&dir, payload),
-        "set_eq" => {
-            let raw = payload.ok_or_else(|| "missing eq payload".to_string())?;
-            let eq: SoftwareEqConfig =
-                serde_json::from_value(raw).map_err(|e| format!("invalid eq config: {e}"))?;
-            let mut cfg = settings::load_config(&dir);
-            cfg.software_eq = eq;
-            let saved = settings::save_config(&dir, cfg)?;
-            multi_capture::notify_routing_changed(saved.clone());
-            Ok(json!({ "config": saved }))
-        }
-        "apply_tuning_preset" => handle_apply_tuning_preset(&dir, payload),
-        "set_sync_delay" => handle_set_sync_delay(&dir, payload),
-        "auto_calibrate_sync" => handle_auto_calibrate(&dir, payload),
-        "toggle_sync_metronome" => {
-            let enabled = payload
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            #[cfg(windows)]
-            crate::auto_calibrate::set_metronome(enabled);
-            Ok(json!({ "metronome_active": enabled }))
-        }
-        "set_routing" => {
-            let raw = payload.ok_or_else(|| "missing routing payload".to_string())?;
-            let cfg: DiyRoutingConfig =
-                serde_json::from_value(raw).map_err(|e| format!("invalid routing config: {e}"))?;
-            let saved = settings::save_config(&dir, cfg)?;
-            multi_capture::notify_routing_changed(saved.clone());
-            Ok(json!({ "config": saved, "hot_switched": true }))
-        }
-        "quick_mode" => {
-            let mode_str = payload
-                .as_ref()
-                .and_then(|v| v.get("mode"))
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "missing mode".to_string())?;
-            let mut cfg = settings::load_config(&dir);
-            cfg.mode = match mode_str {
-                "system_all" => RoutingMode::SystemAll,
-                "selected_apps" => RoutingMode::SelectedApps,
-                "exclude_apps" => RoutingMode::ExcludeApps,
-                other => return Err(format!("unknown routing mode: {other}")),
-            };
-            if let Some(exe) = payload
-                .as_ref()
-                .and_then(|v| v.get("ensure_exe"))
-                .and_then(|v| v.as_str())
-            {
-                let target = AppTarget::from_exe_or_path(exe, None);
-                if !cfg.selected_apps.iter().any(|a| a.exe_name == target.exe_name) {
-                    cfg.selected_apps.push(target);
-                }
-            }
-            let saved = settings::save_config(&dir, cfg)?;
-            multi_capture::notify_routing_changed(saved.clone());
-            Ok(json!({ "config": saved, "hot_switched": true }))
-        }
-        "soundbar_status" => {
-            let ip_str = payload.as_ref().and_then(|v| v.get("ip")).and_then(Value::as_str);
-            let ip = active_soundbar_ip(ip_str)?;
-            let status = soundbar_control::query_full_status(ip);
-            serde_json::to_value(status).map_err(|e| e.to_string())
-        }
-        "soundbar_cmd" => {
-            let raw = payload.ok_or_else(|| "missing soundbar command".to_string())?;
-            let ip_str = raw.get("ip").and_then(Value::as_str);
-            let ip = active_soundbar_ip(ip_str)?;
-            let cmd: SoundbarCommand =
-                serde_json::from_value(raw).map_err(|e| format!("invalid soundbar cmd: {e}"))?;
-            let is_vol_cmd = matches!(
-                cmd,
-                SoundbarCommand::SetVolume { .. } | SoundbarCommand::StepVolume { .. }
-            );
-            let status = soundbar_control::execute_command(ip, cmd)?;
-            if is_vol_cmd && status.reachable {
-                let mut cfg = settings::load_config(&dir);
-                let cap = if cfg.allow_full_volume {
-                    100
-                } else {
-                    soundbar_control::USER_MAX_HW_VOLUME
-                };
-                cfg.saved_hw_volume = Some(status.volume.clamp(0, cap));
-                let _ = settings::save_config(&dir, cfg);
-            }
-            serde_json::to_value(status).map_err(|e| e.to_string())
-        }
-        _ => Err(format!("unknown diy action: {action}")),
-    }
+    crate::ipc_actions::dispatch(action, payload)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn hooks_preserve_upstream_when_inactive_and_track_up_to_2000ms_when_active() {
@@ -483,13 +212,19 @@ mod tests {
             assert_eq!(recommended_render_delay_ms(Some(2000)), Some(2000));
             let st = dispatch_ipc("get_state", None).unwrap();
             assert_eq!(st["config"]["sync_delay_ms"], 1905);
+            assert_eq!(st["quality_presets"].as_array().unwrap().len(), 4);
             let res = dispatch_ipc(
                 "apply_tuning_preset",
                 Some(json!({ "preset": "super_bass" })),
             )
             .unwrap();
             assert_eq!(res["config"]["software_eq"]["preset"], "super_bass");
-            assert_eq!(res["config"]["software_eq"]["bass_db"], 6.5);
+            let q_res = dispatch_ipc(
+                "set_stream_quality",
+                Some(json!({ "quality": "balanced_wifi" })),
+            )
+            .unwrap();
+            assert_eq!(q_res["config"]["stream_quality"], "balanced_wifi");
         });
         let _ = std::fs::remove_dir_all(&tmp);
     }

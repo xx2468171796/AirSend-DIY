@@ -99,6 +99,12 @@ pub struct DiyRoutingConfig {
     pub allow_full_volume: bool,
     /// Real-time 5-band digital equalizer & preamp settings.
     pub software_eq: crate::dsp_eq::SoftwareEqConfig,
+    /// Wireless ALAC audio quality & weak-Wi-Fi packet-size adaptive tier.
+    #[serde(default)]
+    pub stream_quality: crate::stream_quality::StreamQualityMode,
+    /// Independent per-unit faders & mutes for Soundbar sub-speakers (FL / Center / FR / Subwoofer / Rear Surround).
+    #[serde(default)]
+    pub speaker_channels: crate::speaker_channels::SpeakerChannelsConfig,
 }
 
 fn default_true() -> bool {
@@ -129,6 +135,8 @@ impl Default for DiyRoutingConfig {
             saved_hw_volume: Some(20),
             allow_full_volume: false,
             software_eq: crate::dsp_eq::SoftwareEqConfig::default(),
+            stream_quality: crate::stream_quality::StreamQualityMode::Lossless,
+            speaker_channels: crate::speaker_channels::SpeakerChannelsConfig::default(),
         }
     }
 }
@@ -145,6 +153,7 @@ impl DiyRoutingConfig {
         let cap = if self.allow_full_volume { 100 } else { 60 };
         self.saved_hw_volume = Some(self.saved_hw_volume.unwrap_or(20).clamp(0, cap));
         self.software_eq = self.software_eq.normalized();
+        self.speaker_channels = self.speaker_channels.normalized();
         self
     }
 }

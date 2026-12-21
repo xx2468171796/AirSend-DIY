@@ -110,6 +110,7 @@ export function App() {
           autoReconnect={s.autoReconnect}
           routing={s.routing}
           tuningPresets={s.tuningPresets}
+          qualityPresets={s.qualityPresets}
           soundbar={s.soundbar}
           calibrating={s.calibrating}
           metronomeActive={s.metronomeActive}
@@ -138,6 +139,7 @@ export function App() {
           onAutoCalibrate={() => s.handleAutoCalibrate()}
           onToggleMetronome={s.handleToggleMetronome}
           onApplyTuningPreset={s.handleApplyTuningPreset}
+          onSelectQuality={s.handleSetStreamQuality}
           onQuickRoutingChange={s.handleQuickRouting}
           onAddManualDevice={async (ip, port, name) => {
             const dev = await backend.addManualDevice(ip, port, name);
@@ -169,6 +171,8 @@ export function App() {
         <SoundbarPage
           status={s.soundbar}
           streaming={s.activeStreams.length > 0}
+          activeStreams={s.activeStreams}
+          receiverVolumes={s.receiverVolumes}
           volumePct={s.volumePct}
           allowFullVolume={s.routing.allow_full_volume}
           pcAudio={s.pcAudio}
@@ -210,6 +214,10 @@ export function App() {
             s.setRouting(saved);
           }}
           onSaveSoftwareEq={s.handleSaveSoftwareEq}
+          onSaveSpeakerChannels={s.handleSaveSpeakerChannels}
+          onTestSpeakerUnit={s.handleTestSpeakerUnit}
+          onSingleReceiverVolume={s.handleSingleReceiverVolume}
+          onDisconnectReceiver={s.handleDisconnectReceiver}
           onApplyTuningPreset={s.handleApplyTuningPreset}
           onCommand={s.handleSoundbarCmd}
         />
@@ -224,6 +232,7 @@ export function App() {
           routing={s.routing}
           runningApps={s.runningApps}
           presets={s.presets}
+          qualityPresets={s.qualityPresets}
           audioEndpoints={s.audioEndpoints}
           audioOptions={s.audioOptions}
           latencyMs={s.latencyMs}
@@ -247,6 +256,7 @@ export function App() {
             s.setAudioEndpoints(await backend.listAudioOutputs());
           }}
           onApplyLatency={s.handleApplyLatency}
+          onSelectQuality={s.handleSetStreamQuality}
           onSaveLocalBuffer={async (enabled) => {
             await backend.saveLocalBuffer(enabled);
             s.setLocalBuffer(enabled);
