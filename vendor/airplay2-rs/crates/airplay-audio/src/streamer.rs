@@ -386,15 +386,22 @@ fn sender_thread_main(
                         continue;
                     }
                     // Send sync packet to ALL targets' control dests.
-                    // Stamp NTP sync (PT=84) at the exact UDP transmit instant so sender_tx queue
-                    // depth never introduces a clock-rate / phase jump on the receiver.
+                    // Anchor NTP sync (PT=84) to `captured_at + 56ms` (nominal startup cushion)
+                    // rather than variable UDP transmit time so encoder_buffer / sender_tx queue
+                    // fluctuations (10..125ms) never shift soundbar playout relative to PC sync!
                     if let Some(ref mut sync) = sync_data {
                         if sync.len() == 20 && (sync[1] & 0x7F) == 84 {
                             let now_ns = std::time::SystemTime::now()
                                 .duration_since(std::time::UNIX_EPOCH)
                                 .unwrap_or_default()
                                 .as_nanos() as u64;
-                            let ntp_now = unix_to_ntp(now_ns);
+                            let anchored_ns = if let Some(cap) = captured_at {
+                                let age_ns = cap.elapsed().as_nanos().min(125_000_000) as u64;
+                                now_ns.saturating_add(56_000_000).saturating_sub(age_ns)
+                            } else {
+                                now_ns
+                            };
+                            let ntp_now = unix_to_ntp(anchored_ns);
                             sync[8..16].copy_from_slice(&ntp_now.to_be_bytes());
                         }
                         for target in &targets {

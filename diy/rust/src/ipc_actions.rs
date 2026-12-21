@@ -216,6 +216,10 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
             "ai_api_port": crate::ai_api::current_port(),
         })),
         "pc_audio_set" => handle_pc_audio_set(&dir, payload),
+        "quit_app" => {
+            crate::hooks::request_app_quit();
+            Ok(json!({ "ok": true, "quitting": true }))
+        }
         "repair_pc_audio" => {
             #[cfg(windows)]
             {

@@ -1,17 +1,65 @@
-//! Tauri host integration: runtime activation, audio routing & soundbar tray controls.
+//! Tauri host integration: runtime activation, STA-safe clean exit & soundbar tray controls.
 
 use crate::hooks;
 use serde_json::json;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::Duration;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+pub fn trigger_clean_exit(app: &AppHandle) {
+    if EXITING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    // 1. Hide window in <1 ms so the user gets instant visual close feedback.
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    // 2. Hard OS failsafe watchdog: guarantees the process terminates within 1.5s under ALL conditions.
+    let _ = std::thread::Builder::new()
+        .name("diy-exit-watchdog".into())
+        .spawn(|| {
+            std::thread::sleep(Duration::from_millis(1500));
+            std::process::exit(0);
+        });
+    // 3. Dedicated MTA cleanup thread: NEVER blocks Tauri's main Win32 STA UI message pump!
+    let handle = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("diy-clean-exit".into())
+        .spawn(move || {
+            hooks::on_app_exit();
+            handle.exit(0);
+            std::thread::sleep(Duration::from_millis(120));
+            std::process::exit(0);
+        });
+}
 
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let dir = app.path().app_data_dir().ok();
     let app_for_ai = app.clone();
-    crate::ai_api::register_ui_notifier(std::sync::Arc::new(move |event, payload| {
+    crate::ai_api::register_ui_notifier(Arc::new(move |event, payload| {
         let _ = app_for_ai.emit(event, payload.clone());
     }));
+    let app_for_quit = app.clone();
+    hooks::register_quit_handler(Arc::new(move || {
+        trigger_clean_exit(&app_for_quit);
+    }));
     hooks::activate(dir);
+
+    // Make Alt+F4 / Taskbar "关闭窗口" actually quit cleanly instead of staying trapped in tray!
+    if let Some(win) = app.get_webview_window("main") {
+        let app_for_close = app.clone();
+        win.on_window_event(move |event| {
+            if matches!(event, WindowEvent::CloseRequested { .. }) {
+                trigger_clean_exit(&app_for_close);
+            }
+        });
+    }
 
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some("AirSend-DIY · 超低延迟推流 & 回音壁直控"));
@@ -79,11 +127,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 crate::pc_audio::emergency_restore_all(&crate::guard::data_dir());
                 let _ = app_handle.emit("diy://routing-changed", json!({ "repaired": true }));
             }
-            "diy_quit" => {
-                // Synchronously unmute FxSound & restore TV snapshot BEFORE exiting!
-                hooks::on_app_exit();
-                app_handle.exit(0);
-            }
+            "diy_quit" => trigger_clean_exit(app_handle),
             _ => {}
         });
     }

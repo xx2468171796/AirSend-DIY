@@ -208,6 +208,7 @@ fn supervisor_loop(
             })
             .ok();
 
+        let mut guard_ticks = 0u32;
         while running.load(Ordering::SeqCst)
             && ROUTING_EPOCH.load(Ordering::SeqCst) == observed_epoch
         {
@@ -215,6 +216,24 @@ fn supervisor_loop(
                 break;
             }
             thread::sleep(Duration::from_millis(30));
+            guard_ticks = guard_ticks.wrapping_add(1);
+            #[cfg(windows)]
+            if guard_ticks % 50 == 0 {
+                let live_cfg = current_live_config(&data_dir);
+                if live_cfg.local_output == LocalOutput::Sync && !live_cfg.preserve_native_fx {
+                    let pref = live_cfg.system_device_id.as_deref().or(fallback_device_id.as_deref());
+                    if let Ok(t) = crate::pc_audio::resolve_sync_topology(pref, Some(&data_dir)) {
+                        if t.has_virtual_front {
+                            crate::pc_audio::set_enhancer_bridge_mute(
+                                &t.physical_id,
+                                t.bridge_exe.as_deref(),
+                                true,
+                                &data_dir,
+                            );
+                        }
+                    }
+                }
+            }
         }
 
         worker_stop.store(false, Ordering::SeqCst);

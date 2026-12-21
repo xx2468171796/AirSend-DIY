@@ -119,8 +119,11 @@ pub fn set_enhancer_bridge_mute(
             if let Ok(vol) = ctrl2.cast::<ISimpleAudioVolume>() {
                 if muted {
                     let already_muted = vol.GetMute().is_ok_and(|m| m.as_bool());
-                    if !already_muted && vol.SetMute(true, ptr::null()).is_ok() {
-                        touched = true;
+                    let ok = already_muted || vol.SetMute(true, ptr::null()).is_ok();
+                    if ok {
+                        if !already_muted {
+                            touched = true;
+                        }
                         if !records.iter().any(|r| r.endpoint_id == physical_id && r.exe_name == exe) {
                             records.push(BridgeMuteRecord {
                                 endpoint_id: physical_id.to_string(),
@@ -163,7 +166,8 @@ pub fn unmute_all_app_sessions() {
                 let _ = (ctrl2.vtable().GetProcessId)(ctrl2.as_raw(), &mut pid);
                 if keep_enhancer_muted && pid != 0 {
                     if let Some(info) = ProcInfo::open(pid) {
-                        if KNOWN_ENHANCER_EXES.contains(&info.exe_name.as_str()) {
+                        let lower_exe = info.exe_name.to_ascii_lowercase();
+                        if KNOWN_ENHANCER_EXES.contains(&lower_exe.as_str()) {
                             continue;
                         }
                     }

@@ -476,5 +476,17 @@ export const desktopWindow = {
     return win.isMaximized();
   },
   hideToTray: async (): Promise<void> => { if (isTauriRuntime()) await getCurrentWindow().hide(); },
+  quitApp: async (): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    void getCurrentWindow().hide().catch(() => {});
+    await Promise.race([
+      (async () => {
+        await invoke("stop_streaming").catch(() => {});
+        await invoke("disconnect_device").catch(() => {});
+      })(),
+      new Promise<void>((resolve) => setTimeout(resolve, 380)),
+    ]);
+    await invoke("diy_dispatch", { action: "quit_app", payload: null }).catch(() => {});
+  },
   startDragging: async (): Promise<void> => { if (isTauriRuntime()) await getCurrentWindow().startDragging(); },
 };

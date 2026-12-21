@@ -20,6 +20,20 @@ use std::time::Duration;
 
 static LAST_SOUNDBAR_IP: OnceLock<Mutex<Option<IpAddr>>> = OnceLock::new();
 static ACTIVE_AIRPLAY_LATENCY_MS: AtomicU32 = AtomicU32::new(latency::DIY_DEFAULT_LATENCY_MS);
+static QUIT_HANDLER: OnceLock<std::sync::Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+pub fn register_quit_handler(cb: std::sync::Arc<dyn Fn() + Send + Sync>) {
+    let _ = QUIT_HANDLER.set(cb);
+}
+
+pub fn request_app_quit() {
+    if let Some(cb) = QUIT_HANDLER.get() {
+        cb();
+    } else {
+        on_app_exit();
+        std::process::exit(0);
+    }
+}
 
 pub fn current_active_airplay_latency_ms() -> u32 {
     ACTIVE_AIRPLAY_LATENCY_MS.load(Ordering::Relaxed)
@@ -55,10 +69,22 @@ pub fn maybe_run_watchdog_cli() -> bool {
 
 pub fn on_app_exit() {
     let dir = guard::data_dir();
+    dsp_eq::set_soundbar_muted(true);
     #[cfg(windows)]
-    crate::pc_audio::emergency_restore_all(&dir);
+    {
+        crate::local_sync::stop_now();
+        crate::pc_audio::emergency_restore_all(&dir);
+    }
     if let Ok(ip) = active_soundbar_ip(None) {
-        crate::soundbar_takeover::on_app_exit_sync(&dir, ip);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir_clone = dir.clone();
+        let _ = std::thread::Builder::new()
+            .name("diy-exit-restore".into())
+            .spawn(move || {
+                crate::soundbar_takeover::on_app_exit_sync(&dir_clone, ip);
+                let _ = tx.send(());
+            });
+        let _ = rx.recv_timeout(Duration::from_millis(950));
     }
 }
 

@@ -282,12 +282,29 @@ mod win_impl {
         let _ = dev.Close();
         Ok(status)
     }
+    pub fn run_transaction_bounded(
+        hint_addr: Option<u64>,
+        actions: Vec<BleAction>,
+        timeout_ms: u64,
+    ) -> Result<BleHardwareStatus, String> {
+        // Always execute WinRT BLE IAsyncOperation::get() on a dedicated MTA worker thread —
+        // calling .get() directly on Tauri's main Win32 STA UI thread deadlocks message marshaling!
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("diy-ble-mta".into())
+            .spawn(move || {
+                let _ = tx.send(run_transaction(hint_addr, &actions));
+            })
+            .map_err(|e| format!("spawn BLE worker failed: {e}"))?;
+        rx.recv_timeout(Duration::from_millis(timeout_ms))
+            .map_err(|_| format!("回音壁蓝牙 BLE 响应超时 ({timeout_ms}ms)"))?
+    }
 }
 
 pub fn query_ble_status(hint_addr: Option<u64>) -> Result<BleHardwareStatus, String> {
     #[cfg(windows)]
     {
-        win_impl::run_transaction(hint_addr, &[])
+        win_impl::run_transaction_bounded(hint_addr, Vec::new(), 3800)
     }
     #[cfg(not(windows))]
     {
@@ -302,7 +319,7 @@ pub fn execute_ble_actions(
 ) -> Result<BleHardwareStatus, String> {
     #[cfg(windows)]
     {
-        win_impl::run_transaction(hint_addr, actions)
+        win_impl::run_transaction_bounded(hint_addr, actions.to_vec(), 4200)
     }
     #[cfg(not(windows))]
     {
