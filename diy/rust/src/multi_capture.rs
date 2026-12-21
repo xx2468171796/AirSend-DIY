@@ -203,7 +203,9 @@ fn run_single_leg(
                 selected: cfg.selected_apps,
                 excluded: cfg.excluded_apps,
                 exclude_self: sync,
-                mute_sessions: true,
+                // 同步模式需要保留电脑本地声音作为音源，不能把被捕获的应用静音。
+                // 只有“只回音壁”模式才静音源应用，避免电脑和回音壁重复出声。
+                mute_sessions: !sync,
                 mute_journal: journal,
             };
             crate::win_loopback::run_filtered_loopback(fmt, plan, out_tx, leg_running, waiting);
