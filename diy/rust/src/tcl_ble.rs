@@ -96,11 +96,19 @@ mod win_impl {
         Ok(())
     }
 
-    fn drain_packets(rx: &mpsc::Receiver<Vec<u8>>, wait_ms: u64, st: &mut BleHardwareStatus) {
+    fn drain_packets(
+        rx: &mpsc::Receiver<Vec<u8>>,
+        wait_ms: u64,
+        stop_on_status: bool,
+        st: &mut BleHardwareStatus,
+    ) {
         let deadline = std::time::Instant::now() + Duration::from_millis(wait_ms);
         while let Ok(b) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
             if b.len() >= 26 && b[0] == 0x52 && b[1] == 0x43 && b[3] == 0x05 {
                 parse_status_199(&b, st);
+                if stop_on_status {
+                    break;
+                }
             } else if b.len() > 12 && b[0] == 0x52 && b[1] == 0x43 && b[9] == CMD_GET_CHANNELS && b[10] == b'{' {
                 if let Ok(ch) = serde_json::from_slice::<BleChannelTrims>(&b[10..]) {
                     st.channels = ch.clamped();
@@ -115,11 +123,19 @@ mod win_impl {
         }
     }
 
-    fn apply_single_action(w_ch: &GattCharacteristic, cur_power: bool, act: &BleAction) {
+    fn apply_single_action(
+        w_ch: &GattCharacteristic,
+        status_valid: bool,
+        cur_power: bool,
+        act: &BleAction,
+    ) {
         match *act {
-            BleAction::SetPower(target_on) if cur_power != target_on => {
+            // NEVER fire blind CMD_POWER_TOGGLE (0x06) unless we received a real 199B status packet
+            // confirming `cur_power != target_on` — otherwise an unparsed default `false` toggles an
+            // already-on soundbar OFF into standby!
+            BleAction::SetPower(target_on) if status_valid && cur_power != target_on => {
                 let _ = write_pkt(w_ch, &build_frame(CMD_POWER_TOGGLE, 0, 0x01));
-                thread::sleep(Duration::from_millis(120));
+                thread::sleep(Duration::from_millis(180));
             }
             BleAction::SetPower(_) => {}
             BleAction::SetMute(m) => {
@@ -260,17 +276,17 @@ mod win_impl {
         };
 
         let _ = write_pkt(&w_ch, &build_frame(CMD_STATUS, 0, 0x05));
-        drain_packets(&rx, 170, &mut status);
+        drain_packets(&rx, 450, true, &mut status);
 
         for act in actions {
-            apply_single_action(&w_ch, status.power_on, act);
+            apply_single_action(&w_ch, status.status_valid, status.power_on, act);
         }
 
         let _ = write_pkt(&w_ch, &build_frame(CMD_STATUS, 0, 0x05));
         let _ = write_pkt(&w_ch, &build_frame(CMD_GET_CHANNELS, 0, 0x01));
         let _ = write_pkt(&w_ch, &build_frame(CMD_GET_EQ7, 0, 0x01));
         let _ = write_pkt(&w_ch, &build_frame(CMD_FW_VERSION, 0, 0x01));
-        drain_packets(&rx, 250, &mut status);
+        drain_packets(&rx, 280, false, &mut status);
 
         let _ = n_ch
             .WriteClientCharacteristicConfigurationDescriptorAsync(

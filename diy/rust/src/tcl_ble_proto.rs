@@ -84,6 +84,8 @@ pub struct BleEq7Band {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BleHardwareStatus {
     pub reachable: bool,
+    #[serde(default)]
+    pub status_valid: bool,
     pub ble_addr_hex: String,
     pub ble_name: String,
     pub firmware_info: String,
@@ -203,6 +205,7 @@ pub fn parse_status_199(pkt: &[u8], status: &mut BleHardwareStatus) -> bool {
     if pkt.len() < 26 || pkt[0] != 0x52 || pkt[1] != 0x43 || pkt[3] != 0x05 {
         return false;
     }
+    status.status_valid = true;
     status.power_on = pkt[14] == 1;
     status.muted = pkt[22] != 0;
     status.input_code = pkt[23];

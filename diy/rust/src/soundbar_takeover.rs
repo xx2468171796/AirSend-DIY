@@ -187,8 +187,11 @@ pub fn enter_pc_takeover(
         let _ = soundbar_control::execute_command(ip, SoundbarCommand::SetVolume { volume: pc_vol.clamp(0, cap) });
     }
 
+    // Never send `BleAction::SetPower(true)` (`CMD_POWER_TOGGLE`) here! Wakeup happens strictly
+    // BEFORE AirPlay RTSP RECORD in `ensure_mcu_awake_before_rtsp`; toggling power after RECORD
+    // races with AirPlay's own Wi-Fi wakeup and can toggle the amplifier OFF into standby!
     let mut actions = vec![
-        BleAction::SetPower(true),
+        BleAction::SetMute(false),
         BleAction::SetSoundMode(0),
         BleAction::SetNightMode(false),
         BleAction::SetVoiceEnhance(false),
@@ -316,11 +319,29 @@ pub fn apply_hardware_command(dir: &Path, patch: &Value) -> Result<TakeoverOverv
     Ok(TakeoverOverview { store, ble: Some(ble), ble_error: None })
 }
 
+/// Wakes the Q95K main amplifier MCU via BLE *before* AirPlay RTSP SETUP/RECORD if the MCU is in
+/// standby (`status_valid && !power_on`), waiting ~1.3s for MCU boot so RTSP RECORD switches cleanly
+/// to `input = 8 (Wi-Fi AirPlay)` instead of booting onto `HDMI eARC (1)`.
 pub fn pre_snapshot_wifi_before_stream(dir: &Path, ip: IpAddr) {
     let lock = STATE_LOCK.get_or_init(|| Mutex::new(()));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load_store(dir);
+
+    if let Ok(ble_now) = tcl_ble::query_ble_status(store.ble_addr) {
+        if store.auto_takeover_bypass && !store.takeover_active {
+            sync_tv_snapshot_from_ble(&mut store, &ble_now);
+        }
+        if ble_now.status_valid && !ble_now.power_on {
+            let _ = tcl_ble::execute_ble_actions(
+                store.ble_addr,
+                &[BleAction::SetPower(true), BleAction::SetMute(false)],
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1350));
+        }
+    }
+
     if !store.auto_takeover_bypass || store.takeover_active {
+        let _ = save_store(dir, &store);
         return;
     }
     let sb = soundbar_control::query_full_status(ip);
@@ -329,8 +350,8 @@ pub fn pre_snapshot_wifi_before_stream(dir: &Path, ip: IpAddr) {
         store.tv_snapshot.wifi_eq_enabled = sb.eq_enabled;
         store.tv_snapshot.wifi_loudness = sb.loudness;
         store.tv_snapshot.wifi_volume = sb.volume.clamp(5, 60);
-        let _ = save_store(dir, &store);
     }
+    let _ = save_store(dir, &store);
 }
 
 pub fn on_stream_starting_async(dir: PathBuf, ip: IpAddr) {
@@ -342,6 +363,8 @@ pub fn on_stream_starting_async(dir: PathBuf, ip: IpAddr) {
     let pc_vol = cfg.saved_hw_volume.unwrap_or(soundbar_control::DEFAULT_HW_VOLUME);
     let allow_full = cfg.allow_full_volume;
     let _ = std::thread::Builder::new().name("diy-takeover-enter".into()).spawn(move || {
+        // Wait 900ms so AirPlay RTSP SETUP + RECORD finishes switching Q95K onto Wi-Fi (8) first!
+        std::thread::sleep(std::time::Duration::from_millis(900));
         if let Ok(res) = enter_pc_takeover(&dir, ip, pc_vol, allow_full) {
             if let Ok(val) = serde_json::to_value(&res) {
                 crate::ai_api::emit_ui_event("diy://takeover-updated", &val);
