@@ -141,30 +141,65 @@ pub fn nsdk_set_value(ip: IpAddr, node_path: &str, role: &str, value: Value) -> 
     http_request(ip, "POST", "/api/setData", Some(&payload)).map(|_| ())
 }
 
-/// Ensures the soundbar is woken from `networkStandby` before AirPlay streaming starts,
-/// preserving a safe comfortable volume so power-on never blasts at 70%.
-pub fn ensure_awake_for_streaming(ip: IpAddr, _requested_airplay_vol: Option<f32>) {
-    let Ok(power_val) = nsdk_get_value(ip, "powermanager:target") else {
-        return;
-    };
+/// Comfortable default hardware volume used when the soundbar's current volume is unknown or too loud.
+pub const DEFAULT_HW_VOLUME: i32 = 25;
+/// The owner never listens above 60 % on the soundbar; anything above is treated as unsafe on connect.
+pub const USER_MAX_HW_VOLUME: i32 = 60;
+
+fn read_i32_node(ip: IpAddr, node: &str) -> Option<i32> {
+    nsdk_get_value(ip, node)
+        .ok()
+        .and_then(|v| v.get("i32_").and_then(Value::as_i64))
+        .map(|v| v as i32)
+}
+
+fn set_hw_volume(ip: IpAddr, vol: i32) -> Result<(), String> {
+    nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": vol }))
+}
+
+/// Picks the hardware volume to keep while streaming: the current one when it is sane
+/// (1..=60), otherwise the 25 % default, never above the soundbar's own maxVolume.
+pub fn pick_stream_volume(current: Option<i32>, max_volume: i32) -> i32 {
+    let cap = USER_MAX_HW_VOLUME.min(max_volume.max(1));
+    match current {
+        Some(v) if (1..=USER_MAX_HW_VOLUME).contains(&v) => v.min(cap),
+        _ => DEFAULT_HW_VOLUME.min(cap),
+    }
+}
+
+/// Wakes the soundbar and fixes its hardware volume before AirPlay starts.
+///
+/// TCL Q95K maps AirPlay volume 0.0..=1.0 onto 0..=`player:maxVolume`, so sending 1.0 jumps
+/// to max (55) and is far too loud. Returns the AirPlay volume that maps onto the chosen
+/// hardware volume, and re-applies the hardware volume after RTSP setup as a safety net.
+pub fn ensure_awake_for_streaming(ip: IpAddr, _requested_airplay_vol: Option<f32>) -> Option<f32> {
+    let power_val = nsdk_get_value(ip, "powermanager:target").ok()?;
     let target = power_val
         .get("powerTarget")
         .and_then(|p| p.get("target"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    if target == "online" {
-        return;
+    if target != "online" {
+        tracing::info!(%ip, previous_state = target, "Waking StreamSDK soundbar from standby");
+        let _ = nsdk_set_value(ip, "powermanager:goOnline", "activate", json!(true));
+        std::thread::sleep(Duration::from_millis(350));
     }
-    let prev_vol = nsdk_get_value(ip, "player:volume")
-        .ok()
-        .and_then(|v| v.get("i32_").and_then(Value::as_i64))
-        .map(|v| v as i32);
-    let safe_vol = prev_vol.unwrap_or(28).clamp(10, 50);
-
-    tracing::info!(%ip, previous_state = target, safe_vol, "Waking StreamSDK soundbar from standby");
-    let _ = nsdk_set_value(ip, "powermanager:goOnline", "activate", json!(true));
-    std::thread::sleep(Duration::from_millis(350));
-    let _ = nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": safe_vol }));
+    let max_volume = read_i32_node(ip, "player:maxVolume").unwrap_or(100).max(1);
+    let current = read_i32_node(ip, "player:volume");
+    let vol = pick_stream_volume(current, max_volume);
+    if current != Some(vol) {
+        let _ = set_hw_volume(ip, vol);
+    }
+    tracing::info!(%ip, ?current, vol, max_volume, "Soundbar hardware volume prepared for streaming");
+    std::thread::spawn(move || {
+        for wait_ms in [1800u64, 1500] {
+            std::thread::sleep(Duration::from_millis(wait_ms));
+            if read_i32_node(ip, "player:volume").is_some_and(|now| now != vol) {
+                let _ = set_hw_volume(ip, vol);
+            }
+        }
+    });
+    Some((vol as f32 / max_volume as f32).clamp(0.01, 1.0))
 }
 
 pub fn query_full_status(ip: IpAddr) -> SoundbarStatus {
@@ -242,13 +277,13 @@ pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatu
     match cmd {
         SoundbarCommand::SetPower { online } => {
             if online {
-                ensure_awake_for_streaming(ip, None);
+                let _ = ensure_awake_for_streaming(ip, None);
             } else {
                 nsdk_set_value(ip, "powermanager:goNetworkStandby", "activate", json!(true))?;
             }
         }
         SoundbarCommand::SetVolume { volume } => {
-            let v = volume.clamp(0, 100);
+            let v = volume.clamp(0, USER_MAX_HW_VOLUME);
             nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": v }))?;
         }
         SoundbarCommand::StepVolume { delta } => {
@@ -256,7 +291,7 @@ pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatu
                 .ok()
                 .and_then(|v| v.get("i32_")?.as_i64())
                 .unwrap_or(20) as i32;
-            let next = (cur + delta).clamp(0, 100);
+            let next = (cur + delta).clamp(0, USER_MAX_HW_VOLUME);
             nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": next }))?;
         }
         SoundbarCommand::SetMute { muted } => {
@@ -308,6 +343,21 @@ pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatu
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_volume_defaults_to_25_and_never_exceeds_60_or_device_max() {
+        assert_eq!(pick_stream_volume(None, 55), 25);
+        assert_eq!(pick_stream_volume(Some(0), 55), 25);
+        assert_eq!(pick_stream_volume(Some(80), 100), 25);
+        assert_eq!(pick_stream_volume(Some(40), 100), 40);
+        assert_eq!(pick_stream_volume(Some(58), 55), 55);
+        assert_eq!(pick_stream_volume(None, 20), 20);
+    }
+}
+
+#[cfg(test)]
+mod http_tests {
     use super::*;
 
     #[test]

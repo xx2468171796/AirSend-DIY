@@ -53,6 +53,17 @@
         "diy/rust/src/tauri_host.rs"
       ],
       "retireWhen": "长期保留作为安科帝生态标准桌面端控制台界面"
+    },
+    {
+      "id": "pc-soundbar-sync",
+      "title": "电脑音箱与回音壁同步出声（只回音壁 / 同步 / 只电脑，按应用会话静音 + 本机延迟回放校准）",
+      "modules": [
+        "diy/rust/src/local_sync.rs",
+        "diy/rust/src/session_mute.rs",
+        "diy/rust/src/multi_capture.rs",
+        "diy/admin-ui/src/App.tsx"
+      ],
+      "retireWhen": "上游原生支持本机与 AirPlay 接收端同步播放时退役"
     }
   ],
   "hookPoints": [

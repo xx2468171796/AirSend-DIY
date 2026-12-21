@@ -1,5 +1,5 @@
 // 本页用 T01 工作台单屏双栏模板（PAGE-TEMPLATES.md §T01 SplitLayout）
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pause, Play, Plus, Radio, RefreshCw, Speaker } from "lucide-react";
 import {
   ActionList,
@@ -18,17 +18,17 @@ import {
   PageHeader,
   Panel,
   SegmentedControl,
+  Slider,
   SplitLayout,
   StatePanel,
   StatusBadge,
-  Switch,
   useNotify,
 } from "@ankotti/admin-ui";
 import { SoundbarRemoteCard } from "./SoundbarRemoteCard";
 import { ManualDeviceDialog } from "./SpeakerDialogs";
 import { WindowControls } from "./WindowControls";
 import { backend } from "./ipc";
-import { primaryIpOf, type RoutingMode } from "./types";
+import { primaryIpOf, type LocalOutput, type RoutingMode } from "./types";
 import { useAirSendState } from "./useAirSendState";
 
 export function App() {
@@ -86,6 +86,9 @@ export function App() {
   );
 
   const latencyChoice = [50, 80, 100, 200].includes(s.latencyMs) ? String(s.latencyMs) : "100";
+  const outputChoice = streaming ? s.routing.local_output : "local_only";
+  const [syncDraft, setSyncDraft] = useState(s.routing.sync_delay_ms);
+  useEffect(() => setSyncDraft(s.routing.sync_delay_ms), [s.routing.sync_delay_ms]);
 
   return (
     <div className="airsend-frame">
@@ -291,18 +294,60 @@ export function App() {
                 </FormField>
 
                 <FormField
-                  label="只让回音壁响（把电脑本机静音）"
-                  htmlFor="simple-mute-local"
-                  hint="关闭时电脑耳机和回音壁会一起响"
+                  label="谁来响"
+                  htmlFor="simple-local-output"
+                  full
+                  hint={
+                    outputChoice === "sync"
+                      ? "电脑声音会自动延后，跟回音壁对齐一起响"
+                      : outputChoice === "local_only"
+                        ? "已断开回音壁，电脑自己正常出声"
+                        : "电脑本机静音，只有回音壁出声"
+                  }
                 >
-                  <Switch
-                    id="simple-mute-local"
-                    checked={s.audioOptions.mute_local}
-                    onCheckedChange={(mute_local) =>
-                      void s.handleSaveAudioOptions({ ...s.audioOptions, mute_local })
-                    }
+                  <SegmentedControl
+                    label="谁来响"
+                    disabled={s.actionBusy}
+                    value={outputChoice}
+                    onValueChange={(v) => {
+                      if (v === "local_only") {
+                        void s.handleStopAll();
+                        return;
+                      }
+                      void s.handleLocalOutput(v as LocalOutput).then(() => {
+                        const target = s.devices[0];
+                        if (!streaming && target) void s.handleConnect(target);
+                      });
+                    }}
+                    options={[
+                      { value: "soundbar_only", label: "只回音壁" },
+                      { value: "sync", label: "电脑+回音壁 同步" },
+                      { value: "local_only", label: "只电脑" },
+                    ]}
                   />
                 </FormField>
+
+                {outputChoice === "sync" && (
+                  <FormField
+                    label="同步校准：电脑声音延后"
+                    htmlFor="simple-sync-delay"
+                    full
+                    hint="听到电脑比回音壁先响就往右拉，后响就往左拉"
+                  >
+                    <Slider
+                      id="simple-sync-delay"
+                      label="电脑声音延后"
+                      min={0}
+                      max={600}
+                      step={10}
+                      unit="ms"
+                      withInput
+                      value={syncDraft}
+                      onChange={setSyncDraft}
+                      onCommit={(v) => void s.handleSyncDelay(v)}
+                    />
+                  </FormField>
+                )}
 
                 {s.routing.mode === "system_all" && (
                   <FormField label="整机抓音声卡" htmlFor="simple-endpoint">

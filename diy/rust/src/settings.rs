@@ -19,6 +19,18 @@ pub enum RoutingMode {
     ExcludeApps,
 }
 
+/// Which speakers play while streaming: soundbar only (PC muted) or PC + soundbar in sync.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalOutput {
+    #[default]
+    SoundbarOnly,
+    Sync,
+}
+
+pub const DEFAULT_SYNC_DELAY_MS: u32 = 100;
+pub const MAX_SYNC_DELAY_MS: u32 = 600;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppTarget {
     /// Lowercase executable file name, e.g. `qqmusic.exe` (survives app version updates).
@@ -66,6 +78,10 @@ pub struct DiyRoutingConfig {
     pub ultra_low_local_buffer: bool,
     /// Optional WASAPI output endpoint id used when `mode == SystemAll`.
     pub system_device_id: Option<String>,
+    /// Soundbar only, or PC speakers delayed to play in sync with the soundbar.
+    pub local_output: LocalOutput,
+    /// How long PC speakers are delayed in `Sync` mode (0..=600 ms).
+    pub sync_delay_ms: u32,
 }
 
 impl Default for DiyRoutingConfig {
@@ -79,6 +95,8 @@ impl Default for DiyRoutingConfig {
             ],
             ultra_low_local_buffer: true,
             system_device_id: None,
+            local_output: LocalOutput::SoundbarOnly,
+            sync_delay_ms: DEFAULT_SYNC_DELAY_MS,
         }
     }
 }
@@ -87,6 +105,7 @@ impl DiyRoutingConfig {
     pub fn normalized(mut self) -> Self {
         self.selected_apps = dedup_targets(self.selected_apps);
         self.excluded_apps = dedup_targets(self.excluded_apps);
+        self.sync_delay_ms = self.sync_delay_ms.min(MAX_SYNC_DELAY_MS);
         self
     }
 }

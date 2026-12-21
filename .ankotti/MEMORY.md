@@ -8,3 +8,4 @@
   3. `tcl-soundbar-direct-control` & **统一单音量条**：连上 StreamSDK 回音壁时自动将 AirPlay 软件增益锁定为 `100%`（`0 dB` 无损满幅），界面只保留一条 `8080` 直控机身屏幕 `0–100` 真实物理音量条，杜绝双音量条叠加衰减导致无声。
   4. `ankotti-admin-ui-console`：采用 `@ankotti/admin-ui@9.14.1` 单屏双栏极简无边框界面（左：选回音壁 + 播什么声音；右：回音壁遥控器），上游 `ui/` 零修改。
 - **门禁与构建**：`node diy/check.mjs --doc`、`npm --prefix diy/admin-ui run audit`、`npm --prefix diy/admin-ui run build`、`cargo build --release -p conexion-airplay`。
+- **2026-12-21 补充**：① 本地缓冲铁律 `resume_ms <= refill_ms`（反之流卡死、回音壁无声，`latency.rs` 有单测）；② Q95K 把 AirPlay 音量 0..1 映射到 0..`player:maxVolume`(55)，连接时由 `before_connect_receiver` 按机身音量（默认 25、上限 60）换算 AirPlay 音量，禁止再发 1.0；③ 谁来响：只回音壁 / 电脑+回音壁同步（`local_sync.rs` 本机延迟回放 + `session_mute.rs` 按应用会话静音，`diy-muted-sessions.txt` 防崩溃遗留）/ 只电脑（断开）。

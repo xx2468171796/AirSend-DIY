@@ -1140,7 +1140,7 @@ async fn run_streamer(
             // Preserve file buffering; live input uses an independent local
             // policy so receiver latency never silently configures these queues.
             let refill = if guard.live_decoder.is_some() {
-                guard.buffer.buffered_ms() < guard.live_options.refill_ms
+                guard.buffer.buffered_ms() < guard.live_options.refill_ms.max(guard.live_options.resume_ms)
             } else { guard.buffer.fill_percentage() < 40.0 };
             if refill {
                 let decode_start = Instant::now();

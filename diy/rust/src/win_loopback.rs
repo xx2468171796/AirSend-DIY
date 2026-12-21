@@ -13,6 +13,7 @@ pub use crate::win_scanner::{list_running_audio_apps, RunningAudioApp};
 use audio_capture::{CaptureFormat, CaptureSender, CapturedFrame};
 use std::collections::{HashMap, VecDeque};
 use std::mem::{size_of, ManuallyDrop};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -41,9 +42,9 @@ const ACTIVATION_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_QUEUE_FRAMES: usize = 16 * CHUNK_FRAMES;
 const PREROLL_CHUNKS: usize = 2;
 
-struct MmcssGuard(Option<windows::Win32::Foundation::HANDLE>);
+pub(crate) struct MmcssGuard(Option<windows::Win32::Foundation::HANDLE>);
 impl MmcssGuard {
-    fn enter() -> Self {
+    pub(crate) fn enter() -> Self {
         let mut task_idx = 0u32;
         let handle = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_idx) }.ok();
         Self(handle)
@@ -209,10 +210,30 @@ impl Drop for ProcStream {
     }
 }
 
+/// What one filtered capture leg captures and whether the captured apps are muted on the PC.
+pub struct FilterPlan {
+    pub mode: RoutingMode,
+    pub selected: Vec<AppTarget>,
+    pub excluded: Vec<AppTarget>,
+    /// Exclude AirSend's own process tree (required while PC sync playback renders locally).
+    pub exclude_self: bool,
+    /// Mute captured apps' Windows sessions so only the soundbar / sync renderer is heard.
+    pub mute_sessions: bool,
+    pub mute_journal: PathBuf,
+}
+
+impl FilterPlan {
+    fn should_mute(&self, path: &str) -> bool {
+        match self.mode {
+            RoutingMode::SelectedApps => self.selected.iter().any(|t| t.matches_process_path(path)),
+            RoutingMode::ExcludeApps => !self.excluded.iter().any(|t| t.matches_process_path(path)),
+            RoutingMode::SystemAll => self.exclude_self,
+        }
+    }
+}
+
 fn spawn_background_scanner(
-    mode: RoutingMode,
-    selected: Vec<AppTarget>,
-    excluded: Vec<AppTarget>,
+    plan: FilterPlan,
     stop: std::sync::Arc<AtomicBool>,
 ) -> (mpsc::Receiver<HashMap<StreamKey, u64>>, thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
@@ -220,10 +241,13 @@ fn spawn_background_scanner(
         .name("diy-proc-scanner".into())
         .spawn(move || {
             let _com = ComScope::enter();
+            let mut muter = plan
+                .mute_sessions
+                .then(|| crate::session_mute::SessionMuter::new(plan.mute_journal.clone()));
             let mut last_snapshot: Option<HashMap<StreamKey, u64>> = None;
             while stop.load(Ordering::Relaxed) {
                 let resolved: HashMap<StreamKey, u64> =
-                    resolve_target_streams(mode, &selected, &excluded)
+                    resolve_target_streams(plan.mode, &plan.selected, &plan.excluded, plan.exclude_self)
                         .into_iter()
                         .map(|(k, info)| (k, info.created))
                         .collect();
@@ -233,9 +257,15 @@ fn spawn_background_scanner(
                         break;
                     }
                 }
+                if let Some(m) = muter.as_mut() {
+                    m.apply(&|path| plan.should_mute(path));
+                }
                 let deadline = Instant::now() + SCAN_INTERVAL;
                 while stop.load(Ordering::Relaxed) && Instant::now() < deadline {
                     thread::sleep(Duration::from_millis(60));
+                    if let Some(m) = muter.as_mut() {
+                        m.check();
+                    }
                 }
             }
         })
@@ -244,6 +274,8 @@ fn spawn_background_scanner(
 }
 
 fn send_chunk(sender: &CaptureSender, pcm: Vec<i16>, fmt: CaptureFormat) -> bool {
+    crate::session_mute::note_signal(&pcm);
+    crate::local_sync::feed(&pcm);
     !matches!(
         sender.try_send(CapturedFrame::new(pcm, fmt.channels, fmt.sample_rate)),
         Err(crossbeam_channel::TrySendError::Disconnected(_))
@@ -252,9 +284,7 @@ fn send_chunk(sender: &CaptureSender, pcm: Vec<i16>, fmt: CaptureFormat) -> bool
 
 pub fn run_filtered_loopback(
     fmt: CaptureFormat,
-    mode: RoutingMode,
-    selected: Vec<AppTarget>,
-    excluded: Vec<AppTarget>,
+    plan: FilterPlan,
     sender: CaptureSender,
     running: &AtomicBool,
     waiting_flag: &AtomicBool,
@@ -262,8 +292,7 @@ pub fn run_filtered_loopback(
     let _com = ComScope::enter();
     let _mmcss = MmcssGuard::enter();
     let scanner_alive = std::sync::Arc::new(AtomicBool::new(true));
-    let (scan_rx, scan_handle) =
-        spawn_background_scanner(mode, selected, excluded, scanner_alive.clone());
+    let (scan_rx, scan_handle) = spawn_background_scanner(plan, scanner_alive.clone());
 
     let channels = usize::from(fmt.channels);
     let samples_per_chunk = CHUNK_FRAMES * channels;

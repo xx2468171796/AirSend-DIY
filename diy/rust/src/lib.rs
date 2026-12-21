@@ -1,7 +1,11 @@
 pub mod guard;
 pub mod hooks;
 pub mod latency;
+#[cfg(windows)]
+pub mod local_sync;
 pub mod multi_capture;
+#[cfg(windows)]
+pub mod session_mute;
 pub mod settings;
 pub mod soundbar_control;
 #[cfg(feature = "tauri-host")]

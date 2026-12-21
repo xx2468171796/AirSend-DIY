@@ -42,6 +42,11 @@ pub fn active_soundbar_ip(explicit: Option<&str>) -> Result<IpAddr, String> {
 
 pub fn activate(data_dir: Option<PathBuf>) {
     guard::activate_runtime(data_dir);
+    #[cfg(windows)]
+    {
+        let journal = crate::session_mute::journal_path(&guard::data_dir());
+        std::thread::spawn(move || crate::session_mute::restore_from_journal(&journal));
+    }
 }
 
 /// Enable native gPTP hardware clock sync for all PTP-capable AirPlay 2 soundbars (e.g. TCL Q95K),
@@ -56,13 +61,14 @@ pub fn select_timing_protocol(ptp_capable: bool, legacy: bool) -> Option<TimingP
     })
 }
 
-/// Wake StreamSDK soundbar from `networkStandby` before RTSP streaming so the amplifier turns on.
-pub fn before_connect_receiver(ip: IpAddr, initial_volume: Option<f32>) {
+/// Wake StreamSDK soundbar from `networkStandby` and pin a safe hardware volume (default 25 %).
+/// Returns the AirPlay volume mapping onto that hardware volume (overrides the caller's value).
+pub fn before_connect_receiver(ip: IpAddr, initial_volume: Option<f32>) -> Option<f32> {
     if !guard::is_active() {
-        return;
+        return None;
     }
     remember_soundbar_ip(ip);
-    soundbar_control::ensure_awake_for_streaming(ip, initial_volume);
+    soundbar_control::ensure_awake_for_streaming(ip, initial_volume)
 }
 
 /// Provide a non-zero render delay window matching the soundbar pipeline (e.g. Q95K 75ms reserve).

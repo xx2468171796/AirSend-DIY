@@ -12,7 +12,7 @@ pub const DIY_DEFAULT_LATENCY_MS: u32 = 100;
 pub const DIY_MIN_LATENCY_MS: u32 = 30;
 pub const DIY_MAX_LATENCY_MS: u32 = 3000;
 pub const DIY_LATENCY_STEP_MS: u32 = 10;
-pub const DIY_ULTRA_INPUT_BLOCKS: usize = 16; // Headroom ceiling against OS spikes; steady-state occupancy stays 0..1
+pub const DIY_ULTRA_INPUT_BLOCKS: usize = 8; // ~64 ms headroom; steady-state occupancy stays 0..1
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LatencyPreset {
@@ -75,18 +75,17 @@ pub fn latency_frames(latency_ms: u32) -> Result<(u32, u32), ()> {
 
 pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
     if ultra_enabled {
-        // `sender_capacity = 2` absorbs 4 frames (1 in-flight + 2 buffered + 1 blocking send)
-        // before backpressuring `run_streamer`. Setting `startup_ms = 48` and `resume_ms = 48`
-        // (6 frames) leaves a steady 2-frame (~16 ms) cushion in `encoder_buffer` to absorb
-        // WASAPI's 10.0 ms callback cadence against AirPlay's 7.982 ms packet cadence with 0 underruns.
+        // INVARIANT: resume_ms <= refill_ms. The streamer only decodes while buffered < refill_ms
+        // and leaves `Buffering` once buffered >= resume_ms; resume > refill deadlocks forever
+        // (packets stop, input queue fills, soundbar goes silent).
         LiveStreamOptions {
-            buffer_ms: 96,
-            startup_ms: 48,
-            refill_ms: 40,
-            resume_ms: 48,
-            startup_timeout: Duration::from_millis(350),
+            buffer_ms: 64,
+            startup_ms: 24,
+            refill_ms: 24,
+            resume_ms: 16,
+            startup_timeout: Duration::from_millis(300),
             sender_capacity: 2,
-            max_age: Some(Duration::from_millis(180)),
+            max_age: Some(Duration::from_millis(120)),
         }
     } else {
         LiveStreamOptions::low_latency()
@@ -120,5 +119,14 @@ mod tests {
         assert!(validate_latency_ms(0).is_err());
         assert!(validate_latency_ms(20).is_err());
         assert!(validate_latency_ms(85).is_err());
+    }
+
+    #[test]
+    fn ultra_buffer_policy_can_always_leave_buffering() {
+        for enabled in [true, false] {
+            let o = ultra_low_stream_options(enabled);
+            assert!(o.resume_ms <= o.refill_ms, "resume must not exceed refill (deadlock)");
+            assert!(o.startup_ms <= o.buffer_ms && o.refill_ms <= o.buffer_ms);
+        }
     }
 }

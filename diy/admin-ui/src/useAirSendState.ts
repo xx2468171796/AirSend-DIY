@@ -10,6 +10,7 @@ import {
   type AudioOptions,
   type Device,
   type DiyRoutingConfig,
+  type LocalOutput,
   type RoutingMode,
   type RunningAudioApp,
   type SoundbarCommandPayload,
@@ -26,6 +27,8 @@ const DEFAULT_ROUTING: DiyRoutingConfig = {
   ],
   ultra_low_local_buffer: true,
   system_device_id: null,
+  local_output: "soundbar_only",
+  sync_delay_ms: 100,
 };
 
 export function useAirSendState() {
@@ -142,14 +145,7 @@ export function useAirSendState() {
       setRunningApps(diy.running_apps);
       setActiveStreams(streams);
       if (sb) setSoundbar(sb);
-
-      // Unify volume: when StreamSDK soundbar is reachable, keep AirPlay software gain at 1.0 (0 dB lossless)
-      // so the single hardware volume slider controls actual loudness without hidden -26 dB attenuation.
-      if (sb?.reachable && vol < 0.99) {
-        await backend.setStreamVolume(1.0, streams.length > 0).catch(() => {});
-      } else {
-        setFallbackVolumePct(Math.round(Math.max(0.1, Math.min(1, vol)) * 100));
-      }
+      setFallbackVolumePct(Math.round(Math.max(0.1, Math.min(1, vol)) * 100));
 
       if (streams.length === 0) {
         const last = await backend.getLastDevice().catch(() => null);
@@ -177,7 +173,8 @@ export function useAirSendState() {
             const route = routesFor(discoveredRef.current, found)[0] ?? found;
             try {
               setBusyDeviceId(found.id);
-              const useVol = sb?.reachable ? 1.0 : Math.max(0.35, prefs?.volume ?? 1.0);
+              // 回音壁可直控时由后端按机身音量（默认 25）换算无线音量，这里只给兜底值
+              const useVol = Math.min(0.6, prefs?.volume ?? 0.45);
               const started = await backend.startStreaming({
                 deviceId: route.id,
                 ip: last.ip,
@@ -186,10 +183,8 @@ export function useAirSendState() {
                 volume: useVol,
                 latencyMs: useLat,
               });
-              if (sb?.reachable) {
-                await backend.patchReceiverPreferences(found.id, { volume: 1.0 }).catch(() => {});
-              }
               setActiveStreams([started]);
+              void refreshSoundbar(last.ip).catch(() => {});
             } catch (err) {
               setStreamError(errorText(err, "自动重连回音壁失败"));
             } finally {
@@ -217,7 +212,7 @@ export function useAirSendState() {
       const sb = await refreshSoundbar(ip).catch(() => undefined);
       const prefs = await backend.getReceiverPreferences(device.id).catch(() => null);
       const useLat = prefs?.latency_ms ?? latencyMs;
-      const useVol = sb?.reachable ? 1.0 : (prefs?.volume ?? fallbackVolumePct / 100);
+      const useVol = sb?.reachable ? 0.45 : (prefs?.volume ?? fallbackVolumePct / 100);
       const route = routesFor(discoveredRef.current, device)[0] ?? device;
 
       await backend.startStreaming({
@@ -229,10 +224,7 @@ export function useAirSendState() {
         latencyMs: useLat,
       });
       await backend.saveLastDevice({ ip, port: route.port, name: device.name });
-      if (sb?.reachable) {
-        await backend.setStreamVolume(1.0, false).catch(() => {});
-        await backend.patchReceiverPreferences(device.id, { volume: 1.0 }).catch(() => {});
-      }
+      setTimeout(() => void refreshSoundbar(ip).catch(() => {}), 3600);
       setLatencyMs(useLat);
       setActiveStreams(await backend.listStreaming());
       notify(`已连接 ${device.name}`);
@@ -345,6 +337,31 @@ export function useAirSendState() {
     await backend.setStreamVolume(Math.max(0, Math.min(1, pct / 100)), activeStreams.length > 0);
   };
 
+  /** 谁来响：只回音壁（电脑静音）/ 电脑+回音壁同步 */
+  const handleLocalOutput = async (output: LocalOutput) => {
+    try {
+      const saved = await backend.saveRouting({ ...routing, local_output: output });
+      setRouting(saved);
+      const muteLocal = output === "soundbar_only";
+      if (audioOptions.mute_local !== muteLocal) {
+        await backend.saveAudioOptions({ ...audioOptions, mute_local: muteLocal });
+        setAudioOptions({ ...audioOptions, mute_local: muteLocal });
+      }
+      notify(output === "sync" ? "电脑音箱和回音壁一起响（同步）" : "只让回音壁响，电脑已静音");
+    } catch (err) {
+      notify(errorText(err, "切换出声设备失败"), "error");
+    }
+  };
+
+  const handleSyncDelay = async (ms: number) => {
+    try {
+      const saved = await backend.saveRouting({ ...routing, sync_delay_ms: ms });
+      setRouting(saved);
+    } catch (err) {
+      notify(errorText(err, "保存同步校准失败"), "error");
+    }
+  };
+
   return {
     discoveredRef,
     devices,
@@ -374,5 +391,7 @@ export function useAirSendState() {
     handleSaveAudioOptions,
     handleSoundbarCmd,
     handleFallbackVolume,
+    handleLocalOutput,
+    handleSyncDelay,
   };
 }

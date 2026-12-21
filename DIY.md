@@ -25,6 +25,7 @@
 | `ultra-low-latency-lan` | 近距离局域网极速超低延迟引擎（24ms 本地微缓冲 + 30~3000ms 10ms 步进 + 0 秒冷却） | `diy/rust/src/latency.rs`, `diy/rust/src/hooks.rs` | 上游解锁 <100ms 细粒度步进、默认启用超低延迟本地缓冲并允许关闭 10 秒冷却锁时退役 |
 | `tcl-soundbar-direct-control` | TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 物理音量与防炸音上限、静音、高低音 DSP、前面板亮度） | `diy/rust/src/soundbar_control.rs`, `diy/rust/src/guard.rs`, `diy/admin-ui/src/SoundbarRemoteCard.tsx` | 上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役 |
 | `ankotti-admin-ui-console` | 基于 @ankotti/admin-ui 9.14.1 的无边框桌面控制台（T03/T08/T06 标准模板、浅深色主题与系统托盘快捷控制） | `diy/admin-ui/src/App.tsx`, `diy/admin-ui/src/SoundbarRemoteCard.tsx`, `diy/admin-ui/src/WindowControls.tsx`, `diy/rust/src/tauri_host.rs` | 长期保留作为安科帝生态标准桌面端控制台界面 |
+| `pc-soundbar-sync` | 电脑音箱与回音壁同步出声（只回音壁 / 同步 / 只电脑，按应用会话静音 + 本机延迟回放校准） | `diy/rust/src/local_sync.rs`, `diy/rust/src/session_mute.rs`, `diy/rust/src/multi_capture.rs`, `diy/admin-ui/src/App.tsx` | 上游原生支持本机与 AirPlay 接收端同步播放时退役 |
 
 ### 上游单行接入点 (`HOOK_POINTS`)
 

@@ -462,7 +462,7 @@ async fn prepare_live_stream_once(
         "ntp"
     });
     let began = Instant::now();
-    tokio::task::spawn_blocking({ let ip = descriptor.ip; move || airsend_diy::hooks::before_connect_receiver(ip, initial_volume) }).await.ok(); // DIY hook
+    let initial_volume = tokio::task::spawn_blocking({ let ip = descriptor.ip; move || airsend_diy::hooks::before_connect_receiver(ip, initial_volume) }).await.ok().flatten().or(initial_volume); // DIY hook
     tracing::info!(ip = %descriptor.ip, "open_live_stream: conectando + pairing");
     let mut connection = tokio::time::timeout(
         Duration::from_secs(15),

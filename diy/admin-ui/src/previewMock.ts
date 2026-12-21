@@ -59,6 +59,8 @@ export const previewState = {
     ],
     ultra_low_local_buffer: true,
     system_device_id: null,
+    local_output: "soundbar_only",
+    sync_delay_ms: 100,
   } as DiyRoutingConfig,
   runningApps: [
     {

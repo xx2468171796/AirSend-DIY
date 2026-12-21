@@ -54,6 +54,9 @@ export interface ReceiverPreferences {
 
 export type RoutingMode = "system_all" | "selected_apps" | "exclude_apps";
 
+/** Matches Rust `settings::LocalOutput` */
+export type LocalOutput = "soundbar_only" | "sync";
+
 /** Matches Rust `settings::AppTarget` (`diy/rust/src/settings.rs`) */
 export interface AppTarget {
   exe_name: string;
@@ -76,6 +79,8 @@ export interface DiyRoutingConfig {
   excluded_apps: AppTarget[];
   ultra_low_local_buffer: boolean;
   system_device_id: string | null;
+  local_output: LocalOutput;
+  sync_delay_ms: number;
 }
 
 export interface LatencyPreset {

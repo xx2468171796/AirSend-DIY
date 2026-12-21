@@ -4,7 +4,7 @@
 //! allowing the user to switch between `SystemAll`, `SelectedApps` (1..N apps mixed),
 //! and `ExcludeApps` on the fly with ZERO AirPlay session disconnect.
 
-use crate::settings::{DiyRoutingConfig, RoutingMode};
+use crate::settings::{DiyRoutingConfig, LocalOutput, RoutingMode};
 use audio_capture::{
     capture_channel, start_loopback_with_device, Capture, CaptureError, CaptureFormat,
     CapturePolicy, CaptureReceiver, CaptureSender,
@@ -151,11 +151,12 @@ fn supervisor_loop(
         let wait_clone = waiting.clone();
         let dev_id = cfg.system_device_id.clone().or_else(|| fallback_device_id.clone());
         let mute_path = mute_journal.lock().ok().and_then(|g| g.clone());
+        let leg_dir = data_dir.clone();
 
         let worker = thread::Builder::new()
             .name("diy-capture-leg".into())
             .spawn(move || {
-                run_single_leg(fmt, policy, cfg, dev_id, mute_path, tx_clone, &sub_flag, &wait_clone);
+                run_single_leg(fmt, policy, cfg, dev_id, mute_path, leg_dir, tx_clone, &sub_flag, &wait_clone);
             })
             .ok();
 
@@ -175,29 +176,42 @@ fn supervisor_loop(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_single_leg(
     fmt: CaptureFormat,
     policy: CapturePolicy,
     cfg: DiyRoutingConfig,
     device_id: Option<String>,
     mute_path: Option<PathBuf>,
+    data_dir: PathBuf,
     out_tx: CaptureSender,
     leg_running: &AtomicBool,
     waiting: &AtomicBool,
 ) {
     #[cfg(windows)]
-    if cfg.mode != RoutingMode::SystemAll {
-        crate::win_loopback::run_filtered_loopback(
-            fmt,
-            cfg.mode,
-            cfg.selected_apps,
-            cfg.excluded_apps,
-            out_tx,
-            leg_running,
-            waiting,
-        );
-        return;
+    {
+        let journal = crate::session_mute::journal_path(&data_dir);
+        crate::session_mute::restore_from_journal(&journal);
+        let sync = cfg.local_output == LocalOutput::Sync;
+        if cfg.mode != RoutingMode::SystemAll || sync {
+            // PC speakers replay the captured audio delayed so they sound together with the soundbar.
+            let _local = sync.then(|| {
+                crate::local_sync::start(fmt, cfg.sync_delay_ms, device_id.clone())
+            });
+            let plan = crate::win_loopback::FilterPlan {
+                mode: cfg.mode,
+                selected: cfg.selected_apps,
+                excluded: cfg.excluded_apps,
+                exclude_self: sync,
+                mute_sessions: true,
+                mute_journal: journal,
+            };
+            crate::win_loopback::run_filtered_loopback(fmt, plan, out_tx, leg_running, waiting);
+            return;
+        }
     }
+    #[cfg(not(windows))]
+    let _ = data_dir;
 
     let _ = cfg;
     waiting.store(false, Ordering::Relaxed);

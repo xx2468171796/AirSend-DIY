@@ -86,6 +86,14 @@ impl ProcInfo {
         if pid == 0 || pid == std::process::id() {
             return None;
         }
+        Self::open_any(pid)
+    }
+
+    /// Like `open` but also allows our own process (used to exclude AirSend's own playback).
+    pub(crate) fn open_any(pid: u32) -> Option<Self> {
+        if pid == 0 {
+            return None;
+        }
         let raw = unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
@@ -247,7 +255,17 @@ pub(crate) fn resolve_target_streams(
     mode: RoutingMode,
     selected: &[AppTarget],
     excluded: &[AppTarget],
+    exclude_self: bool,
 ) -> HashMap<StreamKey, ProcInfo> {
+    let self_stream = || {
+        let pid = std::process::id();
+        ProcInfo::open_any(pid)
+            .map(|info| HashMap::from([(StreamKey { pid, exclude: true }, info)]))
+            .unwrap_or_default()
+    };
+    if exclude_self && mode == RoutingMode::SystemAll {
+        return self_stream();
+    }
     let sessions = scan_audio_sessions();
     let (parents, all_pids) = snapshot_parents();
     let mut candidates: Vec<u32> = sessions.keys().copied().collect();
@@ -302,7 +320,10 @@ pub(crate) fn resolve_target_streams(
                 }
             }
             prune_nested_roots(&mut excluded_roots, &parents);
-            if excluded_roots.len() == 1 {
+            if excluded_roots.is_empty() && exclude_self {
+                return self_stream();
+            }
+            if excluded_roots.len() == 1 && !exclude_self {
                 let (pid, info) = excluded_roots.into_iter().next().unwrap();
                 return HashMap::from([(StreamKey { pid, exclude: true }, info)]);
             }
