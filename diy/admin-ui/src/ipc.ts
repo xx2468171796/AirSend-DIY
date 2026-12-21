@@ -1,16 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { PREVIEW_PRESETS, applyPreviewSoundbarCommand, previewState } from "./previewMock";
+import {
+  PREVIEW_PRESETS,
+  PREVIEW_TUNING_PRESETS,
+  applyPreviewSoundbarCommand,
+  previewState,
+} from "./previewMock";
 import type {
   AudioEndpoint,
   AudioOptions,
   Device,
   DiyRoutingConfig,
   DiyState,
+  PcAudioState,
   PersistedDevice,
   ReceiverPreferences,
   RunningAudioApp,
+  SessionStatus,
+  SoftwareEqConfig,
   SoundbarCommandPayload,
   SoundbarStatus,
   StreamingInfo,
@@ -83,13 +91,17 @@ export const backend = {
     name: string;
     volume: number;
     latencyMs: number;
+    append?: boolean;
   }): Promise<StreamingInfo> {
     if (!isTauriRuntime()) {
       const info = { ip: args.ip, port: args.port, name: args.name };
-      previewState.activeStreams = [info];
+      previewState.activeStreams = args.append
+        ? [...previewState.activeStreams.filter((s) => s.ip !== args.ip), info]
+        : [info];
       return info;
     }
-    return invoke<StreamingInfo>("start_streaming", {
+    const cmd = args.append ? "add_streaming" : "start_streaming";
+    return invoke<StreamingInfo>(cmd, {
       deviceId: args.deviceId,
       ip: args.ip,
       port: args.port,
@@ -99,12 +111,31 @@ export const backend = {
     });
   },
 
+  async startGroupStreaming(args: {
+    deviceIds: string[];
+    stereoPair: boolean;
+    latencyMs: number;
+  }): Promise<StreamingInfo[]> {
+    if (!isTauriRuntime()) return [...previewState.activeStreams];
+    return invoke<StreamingInfo[]>("start_group_streaming", args);
+  },
+
   async stopStreaming(): Promise<void> {
     if (!isTauriRuntime()) {
       previewState.activeStreams = [];
       return;
     }
     await invoke("stop_streaming");
+  },
+
+  async removeStreaming(ip: string, port: number): Promise<void> {
+    if (!isTauriRuntime()) {
+      previewState.activeStreams = previewState.activeStreams.filter(
+        (s) => !(s.ip === ip && s.port === port),
+      );
+      return;
+    }
+    await invoke("remove_streaming", { ip, port });
   },
 
   async addManualDevice(ip: string, port: number | null, name: string | null): Promise<Device> {
@@ -131,7 +162,7 @@ export const backend = {
 
   async getVolume(): Promise<number> {
     if (!isTauriRuntime()) return previewState.volume;
-    return (await invoke<number | null>("get_volume")) ?? 1.0;
+    return (await invoke<number | null>("get_volume")) ?? 0.0631;
   },
 
   async setStreamVolume(volume: number, streaming: boolean): Promise<void> {
@@ -145,7 +176,7 @@ export const backend = {
 
   async getLatency(): Promise<number> {
     if (!isTauriRuntime()) return previewState.latencyMs;
-    return (await invoke<number | null>("get_latency")) ?? 100;
+    return (await invoke<number | null>("get_latency")) ?? 320;
   },
 
   async confirmLatency(latencyMs: number): Promise<boolean> {
@@ -154,6 +185,33 @@ export const backend = {
       return previewState.activeStreams.length > 0;
     }
     return invoke<boolean>("confirm_latency", { latencyMs });
+  },
+
+  async getMultiDevice(): Promise<boolean> {
+    if (!isTauriRuntime()) return previewState.multiDevice;
+    return invoke<boolean>("get_multi_device");
+  },
+
+  async saveMultiDevice(enabled: boolean): Promise<void> {
+    if (!isTauriRuntime()) {
+      previewState.multiDevice = enabled;
+      return;
+    }
+    await invoke("save_multi_device", { enabled });
+  },
+
+  async getLocalBuffer(): Promise<boolean> {
+    if (!isTauriRuntime()) return previewState.localBuffer;
+    return invoke<boolean>("get_experimental_local_buffer");
+  },
+
+  async saveLocalBuffer(enabled: boolean): Promise<void> {
+    if (!isTauriRuntime()) {
+      previewState.localBuffer = enabled;
+      previewState.diyConfig = { ...previewState.diyConfig, ultra_low_local_buffer: enabled };
+      return;
+    }
+    await invoke("save_experimental_local_buffer", { enabled });
   },
 
   async listAudioOutputs(): Promise<AudioEndpoint[]> {
@@ -176,7 +234,7 @@ export const backend = {
 
   async getReceiverPreferences(receiverId: string): Promise<ReceiverPreferences> {
     if (!isTauriRuntime()) {
-      return { volume: 1.0, latency_ms: previewState.latencyMs, reconnect: true };
+      return { volume: previewState.volume, latency_ms: previewState.latencyMs, reconnect: true };
     }
     return invoke<ReceiverPreferences>("get_receiver_preferences", { receiverId });
   },
@@ -201,14 +259,48 @@ export const backend = {
     return invoke<PersistedDevice | null>("get_last_device");
   },
 
+  async getSessionStatus(): Promise<SessionStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        generation: 1,
+        mute_status:
+          previewState.diyConfig.local_output === "soundbar_only" ? "muted" : "inactive",
+        group_mode: previewState.activeStreams.length > 1,
+      };
+    }
+    return invoke<SessionStatus>("get_session_status");
+  },
+
+  async exportDiagnostics(): Promise<string> {
+    if (!isTauriRuntime()) {
+      return JSON.stringify(
+        {
+          receiver: "TCL Q95K-4953 (192.168.5.109:7000)",
+          protocol: "AirPlay 2 Realtime (PT=96 ALAC 44.1kHz/16-bit/2ch, ChaCha20-Poly1305)",
+          timing: "NTP Wall-Clock Realtime Anchor (PT=84)",
+          target_latency_ms: previewState.latencyMs,
+          output_mode: previewState.diyConfig.local_output,
+          eq_preset: previewState.diyConfig.software_eq.preset,
+          encoder_underruns: 0,
+          send_errors: 0,
+        },
+        null,
+        2,
+      );
+    }
+    return invoke<string>("export_audio_diagnostics");
+  },
+
   async getDiyState(): Promise<DiyState> {
     if (!isTauriRuntime()) {
       return {
         config: { ...previewState.diyConfig },
         running_apps: [...previewState.runningApps],
         latency_presets: PREVIEW_PRESETS,
-        default_latency_ms: 100,
-        min_latency_ms: 30,
+        tuning_presets: PREVIEW_TUNING_PRESETS,
+        pc_audio: { ...previewState.pcAudio },
+        default_latency_ms: 320,
+        min_latency_ms: 250,
       };
     }
     return invoke<DiyState>("diy_dispatch", { action: "get_state", payload: null });
@@ -226,6 +318,10 @@ export const backend = {
   async saveRouting(config: DiyRoutingConfig): Promise<DiyRoutingConfig> {
     if (!isTauriRuntime()) {
       previewState.diyConfig = { ...config };
+      previewState.pcAudio = {
+        ...previewState.pcAudio,
+        muted: config.local_output === "soundbar_only",
+      };
       return previewState.diyConfig;
     }
     const res = await invoke<{ config: DiyRoutingConfig }>("diy_dispatch", {
@@ -245,6 +341,78 @@ export const backend = {
       payload: { mode, ensure_exe: ensureExe ?? null },
     });
     return res.config;
+  },
+
+  async getPcAudio(): Promise<PcAudioState> {
+    if (!isTauriRuntime()) return { ...previewState.pcAudio };
+    const res = await invoke<{ pc_audio: PcAudioState }>("diy_dispatch", {
+      action: "pc_audio_get",
+      payload: null,
+    });
+    return res.pc_audio;
+  },
+
+  async setPcAudio(patch: {
+    volume_pct?: number;
+    muted?: boolean;
+    device_id?: string | null;
+  }): Promise<PcAudioState> {
+    if (!isTauriRuntime()) {
+      if (typeof patch.volume_pct === "number") previewState.pcAudio.volume_pct = patch.volume_pct;
+      if (typeof patch.muted === "boolean") {
+        previewState.pcAudio.muted = patch.muted;
+        previewState.diyConfig.local_output = patch.muted ? "soundbar_only" : "sync";
+      }
+      return { ...previewState.pcAudio };
+    }
+    const res = await invoke<{ pc_audio: PcAudioState }>("diy_dispatch", {
+      action: "pc_audio_set",
+      payload: patch,
+    });
+    return res.pc_audio;
+  },
+
+  async saveSoftwareEq(eq: SoftwareEqConfig): Promise<DiyRoutingConfig> {
+    if (!isTauriRuntime()) {
+      previewState.diyConfig = { ...previewState.diyConfig, software_eq: { ...eq } };
+      return previewState.diyConfig;
+    }
+    const res = await invoke<{ config: DiyRoutingConfig }>("diy_dispatch", {
+      action: "set_eq",
+      payload: eq,
+    });
+    return res.config;
+  },
+
+  async applyTuningPreset(
+    preset: string,
+    ip?: string,
+  ): Promise<{ config: DiyRoutingConfig; soundbar: SoundbarStatus | null }> {
+    if (!isTauriRuntime()) {
+      const found = PREVIEW_TUNING_PRESETS.find((p) => p.id === preset) ?? PREVIEW_TUNING_PRESETS[0]!;
+      previewState.diyConfig = {
+        ...previewState.diyConfig,
+        software_eq: {
+          enabled: true,
+          preset: found.id,
+          preamp_db: found.preamp_db,
+          bands_db: [...found.bands_db] as [number, number, number, number, number],
+        },
+      };
+      previewState.soundbar = {
+        ...previewState.soundbar,
+        bass: found.hw_bass,
+        treble: found.hw_treble,
+        loudness: found.hw_loudness,
+        postprocessing: found.hw_postprocessing,
+        eq_enabled: true,
+      };
+      return { config: { ...previewState.diyConfig }, soundbar: { ...previewState.soundbar } };
+    }
+    return invoke<{ config: DiyRoutingConfig; soundbar: SoundbarStatus | null }>("diy_dispatch", {
+      action: "apply_tuning_preset",
+      payload: { preset, ip: ip ?? null },
+    });
   },
 
   async getSoundbarStatus(ip?: string): Promise<SoundbarStatus> {

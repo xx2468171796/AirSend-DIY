@@ -210,26 +210,14 @@ impl Drop for ProcStream {
     }
 }
 
-/// What one filtered capture leg captures and whether the captured apps are muted on the PC.
+/// What one filtered capture leg captures (never mutes Windows app sessions so process loopback stays full-scale).
 pub struct FilterPlan {
     pub mode: RoutingMode,
     pub selected: Vec<AppTarget>,
     pub excluded: Vec<AppTarget>,
-    /// Exclude AirSend's own process tree (required while PC sync playback renders locally).
     pub exclude_self: bool,
-    /// Mute captured apps' Windows sessions so only the soundbar / sync renderer is heard.
     pub mute_sessions: bool,
     pub mute_journal: PathBuf,
-}
-
-impl FilterPlan {
-    fn should_mute(&self, path: &str) -> bool {
-        match self.mode {
-            RoutingMode::SelectedApps => self.selected.iter().any(|t| t.matches_process_path(path)),
-            RoutingMode::ExcludeApps => !self.excluded.iter().any(|t| t.matches_process_path(path)),
-            RoutingMode::SystemAll => self.exclude_self,
-        }
-    }
 }
 
 fn spawn_background_scanner(
@@ -241,9 +229,6 @@ fn spawn_background_scanner(
         .name("diy-proc-scanner".into())
         .spawn(move || {
             let _com = ComScope::enter();
-            let mut muter = plan
-                .mute_sessions
-                .then(|| crate::session_mute::SessionMuter::new(plan.mute_journal.clone()));
             let mut last_snapshot: Option<HashMap<StreamKey, u64>> = None;
             while stop.load(Ordering::Relaxed) {
                 let resolved: HashMap<StreamKey, u64> =
@@ -257,15 +242,9 @@ fn spawn_background_scanner(
                         break;
                     }
                 }
-                if let Some(m) = muter.as_mut() {
-                    m.apply(&|path| plan.should_mute(path));
-                }
                 let deadline = Instant::now() + SCAN_INTERVAL;
                 while stop.load(Ordering::Relaxed) && Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(60));
-                    if let Some(m) = muter.as_mut() {
-                        m.check();
-                    }
+                    thread::sleep(Duration::from_millis(80));
                 }
             }
         })
@@ -273,13 +252,132 @@ fn spawn_background_scanner(
     (rx, handle)
 }
 
-fn send_chunk(sender: &CaptureSender, pcm: Vec<i16>, fmt: CaptureFormat) -> bool {
-    crate::session_mute::note_signal(&pcm);
-    crate::local_sync::feed(&pcm);
+fn send_chunk(
+    sender: &CaptureSender,
+    mut pcm: Vec<i16>,
+    fmt: CaptureFormat,
+    eq: &mut crate::dsp_eq::RealtimeEqProcessor,
+) -> bool {
+    eq.process_in_place(&mut pcm, fmt.channels);
     !matches!(
         sender.try_send(CapturedFrame::new(pcm, fmt.channels, fmt.sample_rate)),
         Err(crossbeam_channel::TrySendError::Disconnected(_))
     )
+}
+
+fn sync_desired_streams(
+    streams: &mut HashMap<StreamKey, ProcStream>,
+    desired: HashMap<StreamKey, u64>,
+    fmt: CaptureFormat,
+    running: &AtomicBool,
+) {
+    streams.retain(|k, s| desired.get(k) == Some(&s.proc_info.created));
+    for (key, expected_created) in desired {
+        if streams.contains_key(&key) || !running.load(Ordering::Relaxed) {
+            continue;
+        }
+        if let Some(info) = ProcInfo::open(key.pid) {
+            if info.created == expected_created {
+                if let Ok(s) = ProcStream::open(key, info, fmt) {
+                    streams.insert(key, s);
+                }
+            }
+        }
+    }
+}
+
+fn step_single_stream(
+    streams: &mut HashMap<StreamKey, ProcStream>,
+    channels: usize,
+    samples_per_chunk: usize,
+    last_real_emit: &mut Instant,
+    sender: &CaptureSender,
+    fmt: CaptureFormat,
+    eq: &mut crate::dsp_eq::RealtimeEqProcessor,
+) -> bool {
+    let s = streams.values_mut().next().unwrap();
+    let wait_res = unsafe { WaitForSingleObject(s.event.0, 8) };
+    if wait_res == WAIT_OBJECT_0 || s.samples.len() >= samples_per_chunk {
+        if s.drain(channels).is_err() {
+            streams.clear();
+            return true;
+        }
+        while s.samples.len() >= samples_per_chunk {
+            let chunk: Vec<i16> = s.samples.drain(..samples_per_chunk).collect();
+            *last_real_emit = Instant::now();
+            if !send_chunk(sender, chunk, fmt, eq) {
+                return false;
+            }
+        }
+    } else if last_real_emit.elapsed() >= Duration::from_millis(32) {
+        *last_real_emit = Instant::now() - Duration::from_millis(24);
+        if !send_chunk(sender, vec![0i16; samples_per_chunk], fmt, eq) {
+            return false;
+        }
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step_mixed_streams(
+    streams: &mut HashMap<StreamKey, ProcStream>,
+    channels: usize,
+    samples_per_chunk: usize,
+    period: Duration,
+    next_tick: &mut Instant,
+    mix_buf: &mut [i64],
+    sender: &CaptureSender,
+    fmt: CaptureFormat,
+    eq: &mut crate::dsp_eq::RealtimeEqProcessor,
+) -> bool {
+    let mut failed_keys = Vec::new();
+    for (&k, s) in streams.iter_mut() {
+        if s.drain(channels).is_err() {
+            failed_keys.push(k);
+        } else if s.samples.len() >= samples_per_chunk * PREROLL_CHUNKS {
+            s.primed = true;
+            s.empty_ticks = 0;
+        }
+    }
+    for k in failed_keys {
+        streams.remove(&k);
+    }
+
+    let now = Instant::now();
+    if now < *next_tick {
+        thread::sleep((*next_tick - now).min(Duration::from_millis(2)));
+        return true;
+    }
+    let mut emitted = 0usize;
+    while *next_tick <= now && emitted < 3 {
+        *next_tick += period;
+        emitted += 1;
+        mix_buf.fill(0);
+        for s in streams.values_mut() {
+            if s.primed && s.samples.len() >= samples_per_chunk {
+                s.empty_ticks = 0;
+                for (acc, sample) in mix_buf.iter_mut().zip(s.samples.drain(..samples_per_chunk)) {
+                    *acc += i64::from(sample);
+                }
+            } else if s.primed {
+                s.empty_ticks += 1;
+                if s.empty_ticks > 5 {
+                    s.primed = false;
+                }
+            }
+        }
+        let out: Vec<i16> = mix_buf
+            .iter()
+            .map(|&v| v.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
+            .collect();
+        if !send_chunk(sender, out, fmt, eq) {
+            return false;
+        }
+    }
+    if *next_tick < now {
+        *next_tick = now + period;
+    }
+    true
 }
 
 pub fn run_filtered_loopback(
@@ -297,20 +395,10 @@ pub fn run_filtered_loopback(
     let channels = usize::from(fmt.channels);
     let samples_per_chunk = CHUNK_FRAMES * channels;
     let period = Duration::from_secs_f64(CHUNK_FRAMES as f64 / f64::from(fmt.sample_rate));
+    let mut eq = crate::dsp_eq::RealtimeEqProcessor::new(fmt.sample_rate);
     let mut streams: HashMap<StreamKey, ProcStream> = HashMap::new();
     if let Ok(initial) = scan_rx.recv_timeout(Duration::from_millis(250)) {
-        for (key, expected_created) in initial {
-            if !running.load(Ordering::Relaxed) {
-                break;
-            }
-            if let Some(info) = ProcInfo::open(key.pid) {
-                if info.created == expected_created {
-                    if let Ok(s) = ProcStream::open(key, info, fmt) {
-                        streams.insert(key, s);
-                    }
-                }
-            }
-        }
+        sync_desired_streams(&mut streams, initial, fmt, running);
     }
     let mut next_tick = Instant::now() + period;
     let mut last_real_emit = Instant::now();
@@ -318,105 +406,37 @@ pub fn run_filtered_loopback(
 
     while running.load(Ordering::Relaxed) {
         while let Ok(desired) = scan_rx.try_recv() {
-            streams.retain(|k, s| desired.get(k) == Some(&s.proc_info.created));
-            for (key, expected_created) in desired {
-                if streams.contains_key(&key) || !running.load(Ordering::Relaxed) {
-                    continue;
-                }
-                if let Some(info) = ProcInfo::open(key.pid) {
-                    if info.created == expected_created {
-                        if let Ok(s) = ProcStream::open(key, info, fmt) {
-                            streams.insert(key, s);
-                        }
-                    }
-                }
-            }
+            sync_desired_streams(&mut streams, desired, fmt, running);
             next_tick = Instant::now() + period;
         }
-
         streams.retain(|_, s| s.proc_info.alive());
         waiting_flag.store(streams.is_empty(), Ordering::Relaxed);
 
-        // Fast path: single process tree (e.g. QQMusic.exe only, or single WeChat exclude)
-        // Driven directly by WASAPI hardware event — zero clock drift and zero phase-crossing silence holes.
-        if streams.len() == 1 {
-            let s = streams.values_mut().next().unwrap();
-            let wait_res = unsafe { WaitForSingleObject(s.event.0, 8) };
-            if wait_res == WAIT_OBJECT_0 || s.samples.len() >= samples_per_chunk {
-                if s.drain(channels).is_err() {
-                    streams.clear();
-                    continue;
-                }
-                while s.samples.len() >= samples_per_chunk {
-                    let chunk: Vec<i16> = s.samples.drain(..samples_per_chunk).collect();
-                    last_real_emit = Instant::now();
-                    if !send_chunk(&sender, chunk, fmt) {
-                        scanner_alive.store(false, Ordering::Relaxed);
-                        let _ = scan_handle.join();
-                        return;
-                    }
-                }
-            } else if last_real_emit.elapsed() >= Duration::from_millis(32) {
-                // App is paused / idle: send gentle keepalive silence every ~8ms so AirPlay session stays warm
-                last_real_emit = Instant::now() - Duration::from_millis(24);
-                if !send_chunk(&sender, vec![0i16; samples_per_chunk], fmt) {
-                    break;
-                }
-            }
-            continue;
-        }
-
-        // Multi-stream mixer or empty waiting state
-        let mut failed_keys = Vec::new();
-        for (&k, s) in streams.iter_mut() {
-            if s.drain(channels).is_err() {
-                failed_keys.push(k);
-            } else if s.samples.len() >= samples_per_chunk * PREROLL_CHUNKS {
-                s.primed = true;
-                s.empty_ticks = 0;
-            }
-        }
-        for k in failed_keys {
-            streams.remove(&k);
-        }
-
-        let now = Instant::now();
-        if now < next_tick {
-            thread::sleep((next_tick - now).min(Duration::from_millis(2)));
-            continue;
-        }
-        let mut emitted = 0usize;
-        while next_tick <= now && emitted < 3 {
-            next_tick += period;
-            emitted += 1;
-            mix_buf.fill(0);
-            for s in streams.values_mut() {
-                if s.primed && s.samples.len() >= samples_per_chunk {
-                    s.empty_ticks = 0;
-                    for (acc, sample) in
-                        mix_buf.iter_mut().zip(s.samples.drain(..samples_per_chunk))
-                    {
-                        *acc += i64::from(sample);
-                    }
-                } else if s.primed {
-                    s.empty_ticks += 1;
-                    if s.empty_ticks > 5 {
-                        s.primed = false;
-                    }
-                }
-            }
-            let out: Vec<i16> = mix_buf
-                .iter()
-                .map(|&v| v.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
-                .collect();
-            if !send_chunk(&sender, out, fmt) {
-                scanner_alive.store(false, Ordering::Relaxed);
-                let _ = scan_handle.join();
-                return;
-            }
-        }
-        if next_tick < now {
-            next_tick = now + period;
+        let keep_going = if streams.len() == 1 {
+            step_single_stream(
+                &mut streams,
+                channels,
+                samples_per_chunk,
+                &mut last_real_emit,
+                &sender,
+                fmt,
+                &mut eq,
+            )
+        } else {
+            step_mixed_streams(
+                &mut streams,
+                channels,
+                samples_per_chunk,
+                period,
+                &mut next_tick,
+                &mut mix_buf,
+                &sender,
+                fmt,
+                &mut eq,
+            )
+        };
+        if !keep_going {
+            break;
         }
     }
 

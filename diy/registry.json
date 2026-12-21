@@ -35,20 +35,25 @@
     },
     {
       "id": "tcl-soundbar-direct-control",
-      "title": "TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控（开关机唤醒、0-100 LED 物理音量与防炸音上限、静音、高低音 DSP、前面板亮度）",
+      "title": "TCL Q95K 回音壁局域网 8080 StreamSDK 硬件直控 + 5 段实时 Biquad 数字均衡器与 8 种全能调音模式",
       "modules": [
         "diy/rust/src/soundbar_control.rs",
+        "diy/rust/src/dsp_eq.rs",
         "diy/rust/src/guard.rs",
-        "diy/admin-ui/src/SoundbarRemoteCard.tsx"
+        "diy/admin-ui/src/SoundbarPage.tsx",
+        "diy/admin-ui/src/SoundbarEqSection.tsx"
       ],
-      "retireWhen": "上游原生为第三方 AirPlay 2 回音壁启用 PTP 时钟、Windows 1ms 定时器并支持 StreamSDK 硬件直控时退役"
+      "retireWhen": "上游原生为第三方 AirPlay 2 回音壁启用实时均衡器并支持 StreamSDK 硬件直控时退役"
     },
     {
       "id": "ankotti-admin-ui-console",
-      "title": "基于 @ankotti/admin-ui 9.14.1 的无边框桌面控制台（T03/T08/T06 标准模板、浅深色主题与系统托盘快捷控制）",
+      "title": "基于 @ankotti/admin-ui 9.14.1 的多标签页无边框桌面控制台（无线推流总控、回音壁遥控与调音台、音源路由与单独软件播放、运行诊断）",
       "modules": [
         "diy/admin-ui/src/App.tsx",
-        "diy/admin-ui/src/SoundbarRemoteCard.tsx",
+        "diy/admin-ui/src/SpeakersPage.tsx",
+        "diy/admin-ui/src/SoundbarPage.tsx",
+        "diy/admin-ui/src/AudioRoutingPage.tsx",
+        "diy/admin-ui/src/DiagnosticsPage.tsx",
         "diy/admin-ui/src/WindowControls.tsx",
         "diy/rust/src/tauri_host.rs"
       ],
@@ -56,14 +61,14 @@
     },
     {
       "id": "pc-soundbar-sync",
-      "title": "电脑音箱与回音壁同步出声（只回音壁 / 同步 / 只电脑，按应用会话静音 + 本机延迟回放校准）",
+      "title": "电脑本机与回音壁同时发声及双端主音量独立直控（物理声卡端点级 IAudioEndpointVolume 控制，兼容 FxSound 虚拟增强链路）",
       "modules": [
-        "diy/rust/src/local_sync.rs",
-        "diy/rust/src/session_mute.rs",
+        "diy/rust/src/pc_audio.rs",
         "diy/rust/src/multi_capture.rs",
-        "diy/admin-ui/src/App.tsx"
+        "diy/admin-ui/src/DualVolumeMasterPanel.tsx",
+        "diy/admin-ui/src/SoundbarVolumeSection.tsx"
       ],
-      "retireWhen": "上游原生支持本机与 AirPlay 接收端同步播放时退役"
+      "retireWhen": "上游原生支持播放途中不断连切换本机与 AirPlay 双端同播及双端音量独立直控时退役"
     }
   ],
   "hookPoints": [

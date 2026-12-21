@@ -1,419 +1,355 @@
-// 本页用 T01 工作台单屏双栏模板（PAGE-TEMPLATES.md §T01 SplitLayout）
-import { useEffect, useMemo, useState } from "react";
-import { Pause, Play, Plus, Radio, RefreshCw, Speaker } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { Activity, AudioLines, Radio, SlidersHorizontal, Speaker } from "lucide-react";
 import {
-  ActionList,
+  AdminShell,
   AppearanceButton,
-  Button,
-  ChipGroup,
-  Choice,
-  FormDialog,
-  FormField,
-  FormFieldErrors,
-  FormSection,
-  IconButton,
-  InlineAlert,
-  Input,
-  PageBody,
-  PageHeader,
-  Panel,
-  SegmentedControl,
-  Slider,
-  SplitLayout,
-  StatePanel,
-  StatusBadge,
+  CommandPalette,
+  navCommands,
   useNotify,
+  type NavItem,
+  type WorkspaceItem,
 } from "@ankotti/admin-ui";
-import { SoundbarRemoteCard } from "./SoundbarRemoteCard";
-import { ManualDeviceDialog } from "./SpeakerDialogs";
+import { AudioRoutingPage } from "./AudioRoutingPage";
+import { DiagnosticsPage } from "./DiagnosticsPage";
+import { SoundbarPage } from "./SoundbarPage";
+import { SpeakersPage } from "./SpeakersPage";
 import { WindowControls } from "./WindowControls";
 import { backend } from "./ipc";
-import { primaryIpOf, type LocalOutput, type RoutingMode } from "./types";
+import { primaryIpOf } from "./types";
 import { useAirSendState } from "./useAirSendState";
 
 export function App() {
   const notify = useNotify();
   const s = useAirSendState();
-  const [manualOpen, setManualOpen] = useState(false);
-  const [customAppOpen, setCustomAppOpen] = useState(false);
-  const [customExe, setCustomExe] = useState("");
+  const [activeTab, setActiveTab] = useState("speakers");
+  const [openTabs, setOpenTabs] = useState<string[]>(["speakers"]);
 
-  const streaming = s.activeStreams.length > 0;
-  const activeStream = s.activeStreams[0];
+  const navigate = useCallback((id: string) => {
+    setOpenTabs((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setActiveTab(id);
+  }, []);
 
-  const appOptions = useMemo(() => {
-    const map = new Map<string, { label: string; playing: boolean }>();
-    for (const app of s.runningApps) {
-      map.set(app.exe_name.toLowerCase(), {
-        label: app.is_playing ? `${app.display_name}（正在发声）` : app.display_name,
-        playing: app.is_playing,
-      });
-    }
-    const activeList =
-      s.routing.mode === "exclude_apps" ? s.routing.excluded_apps : s.routing.selected_apps;
-    for (const item of activeList) {
-      const k = item.exe_name.toLowerCase();
-      if (!map.has(k)) {
-        map.set(k, { label: item.display_name, playing: false });
-      }
-    }
-    return [...map.entries()].map(([value, info]) => ({ value, label: info.label }));
-  }, [s.runningApps, s.routing]);
+  const closeTab = useCallback((id: string) => {
+    if (id === "speakers") return;
+    setOpenTabs((prev) => {
+      const next = prev.filter((x) => x !== id);
+      setActiveTab((cur) => (cur === id ? (next[next.length - 1] ?? "speakers") : cur));
+      return next;
+    });
+  }, []);
 
-  const appNameLookup = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const a of s.runningApps) m.set(a.exe_name.toLowerCase(), a.display_name);
-    for (const a of s.routing.selected_apps) m.set(a.exe_name.toLowerCase(), a.display_name);
-    for (const a of s.routing.excluded_apps) m.set(a.exe_name.toLowerCase(), a.display_name);
-    return m;
-  }, [s.runningApps, s.routing]);
+  const closeTabs = useCallback((ids: readonly string[]) => {
+    const drop = new Set(ids.filter((id) => id !== "speakers"));
+    setOpenTabs((prev) => {
+      const next = prev.filter((x) => !drop.has(x));
+      setActiveTab((cur) => (drop.has(cur) ? (next[next.length - 1] ?? "speakers") : cur));
+      return next;
+    });
+  }, []);
 
-  const checkedApps = useMemo(() => {
-    const list =
-      s.routing.mode === "exclude_apps" ? s.routing.excluded_apps : s.routing.selected_apps;
-    return list.map((a) => a.exe_name.toLowerCase());
-  }, [s.routing]);
-
-  const endpointChoices = useMemo(
-    () => [
-      { value: "__default__", label: "自动跟随系统默认播放设备（推荐）" },
-      ...s.audioEndpoints.map((ep) => ({
-        value: ep.id,
-        label: `${ep.name}${ep.is_default ? "（当前默认）" : ""}`,
-      })),
-    ],
-    [s.audioEndpoints],
+  const activePresetLabel = useMemo(
+    () =>
+      s.tuningPresets.find((p) => p.id === s.routing.software_eq.preset)?.label ?? "自定义调音",
+    [s.tuningPresets, s.routing.software_eq.preset],
   );
 
-  const latencyChoice = [250, 320, 450, 600].includes(s.latencyMs) ? String(s.latencyMs) : "320";
-  const outputChoice = streaming ? s.routing.local_output : "local_only";
-  const [syncDraft, setSyncDraft] = useState(s.routing.sync_delay_ms);
-  useEffect(() => setSyncDraft(s.routing.sync_delay_ms), [s.routing.sync_delay_ms]);
+  const navigation: NavItem[] = useMemo(
+    () => [
+      {
+        id: "speakers",
+        title: "无线音箱与推流",
+        icon: Speaker,
+        badge: s.activeStreams.length > 0 ? "推流中" : s.devices.length || undefined,
+        keywords: "音箱 回音壁 AirPlay 推流 连接 同时播放 电脑音量 Q95K",
+      },
+      {
+        id: "soundbar",
+        title: "回音壁遥控与调音台",
+        icon: SlidersHorizontal,
+        group: "音量与声学调音",
+        badge: `${s.volumePct}%`,
+        keywords: "TCL Q95K 音量 调音 均衡器 EQ 重低音 人声 影院 Bass Treble 待机 唤醒",
+      },
+      {
+        id: "routing",
+        title: "音源路由与低延迟",
+        icon: AudioLines,
+        group: "音量与声学调音",
+        badge: `${s.latencyMs}ms`,
+        keywords: "QQ音乐 单独播放某个软件 微信 应用分流 混音 延迟 同时播放 声卡 WASAPI",
+      },
+      {
+        id: "diagnostics",
+        title: "运行诊断与日志",
+        icon: Activity,
+        group: "系统监控",
+        keywords: "诊断 日志 抖动 RTP ALAC 导出 JSON",
+      },
+    ],
+    [s.activeStreams.length, s.devices.length, s.volumePct, s.latencyMs],
+  );
+
+  const pageMap: Record<string, WorkspaceItem> = {
+    speakers: {
+      id: "speakers",
+      title: "无线音箱与推流",
+      icon: Speaker,
+      pinned: true,
+      closable: false,
+      content: (
+        <SpeakersPage
+          devices={s.devices}
+          activeStreams={s.activeStreams}
+          busyDeviceId={s.busyDeviceId}
+          actionBusy={s.actionBusy}
+          volumePct={s.volumePct}
+          allowFullVolume={s.routing.allow_full_volume}
+          pcAudio={s.pcAudio}
+          localOutput={s.routing.local_output}
+          latencyMs={s.latencyMs}
+          multiDevice={s.multiDevice}
+          autoReconnect={s.autoReconnect}
+          routing={s.routing}
+          tuningPresets={s.tuningPresets}
+          soundbar={s.soundbar}
+          liveState={s.live.state}
+          liveTime={s.live.dataTime}
+          streamError={s.streamError}
+          onClearError={() => s.setStreamError(null)}
+          onRescan={async () => {
+            await s.startDiscoveryScan();
+          }}
+          onConnect={s.handleConnect}
+          onDisconnect={s.handleDisconnect}
+          onStopAll={s.handleStopAll}
+          onVolumePreview={s.setVolumePct}
+          onVolumeCommit={s.handleSoundbarVolumeCommit}
+          onSoundbarMuteChange={async (muted) => {
+            await s.handleSoundbarCmd({ cmd: "set_mute", muted });
+          }}
+          onPcVolumePreview={(v) => s.setPcAudio((prev) => ({ ...prev, volume_pct: v }))}
+          onPcVolumeCommit={s.handlePcVolumeCommit}
+          onPcMuteChange={s.handlePcMuteChange}
+          onLocalOutputChange={s.handleLocalOutputChange}
+          onApplyTuningPreset={s.handleApplyTuningPreset}
+          onMultiDeviceChange={async (enabled) => {
+            await backend.saveMultiDevice(enabled);
+            s.setMultiDevice(enabled);
+          }}
+          onAutoReconnectChange={async (enabled) => {
+            s.setAutoReconnect(enabled);
+            const firstDev = s.devices.find((d) =>
+              s.activeStreams.some((st) => st.ip === primaryIpOf(d)),
+            );
+            if (firstDev) {
+              await backend.patchReceiverPreferences(firstDev.id, { reconnect: enabled });
+            }
+          }}
+          onQuickRoutingChange={s.handleQuickRouting}
+          onAddManualDevice={async (ip, port, name) => {
+            const dev = await backend.addManualDevice(ip, port, name);
+            s.discoveredRef.current.set(dev.id, dev);
+            s.syncKnownDevices();
+            s.setTargetSoundbarIp(ip);
+            s.appendLog(`已按 IP 手动添加设备 ${dev.name} (${ip})`);
+            notify(`已添加 ${dev.name}`);
+          }}
+          onStartGroup={async (firstId, secondId) => {
+            const streams = await backend.startGroupStreaming({
+              deviceIds: [firstId, secondId],
+              stereoPair: false,
+              latencyMs: s.latencyMs,
+            });
+            s.setActiveStreams(streams);
+            s.appendLog("已启动双音箱同步推流组群");
+            notify("双音箱同步组群已启动");
+          }}
+          onNavigate={navigate}
+        />
+      ),
+    },
+    soundbar: {
+      id: "soundbar",
+      title: "回音壁遥控与调音台",
+      icon: SlidersHorizontal,
+      content: (
+        <SoundbarPage
+          status={s.soundbar}
+          volumePct={s.volumePct}
+          allowFullVolume={s.routing.allow_full_volume}
+          pcAudio={s.pcAudio}
+          localOutput={s.routing.local_output}
+          softwareEq={s.routing.software_eq}
+          tuningPresets={s.tuningPresets}
+          liveState={s.live.state}
+          liveTime={s.live.dataTime}
+          onRefresh={async (ip) => {
+            await s.refreshSoundbar(ip);
+            const pc = await backend.getPcAudio().catch(() => null);
+            if (pc) s.setPcAudio(pc);
+          }}
+          onVolumePreview={s.setVolumePct}
+          onVolumeCommit={s.handleSoundbarVolumeCommit}
+          onToggleAllowFullVolume={async (allow) => {
+            await s.handleSaveRouting({ ...s.routing, allow_full_volume: allow });
+            notify(allow ? "已解锁 100% 满量程音量调节" : "已开启 60% 安全防炸音上限保护");
+          }}
+          onPcVolumePreview={(v) => s.setPcAudio((prev) => ({ ...prev, volume_pct: v }))}
+          onPcVolumeCommit={s.handlePcVolumeCommit}
+          onPcMuteChange={s.handlePcMuteChange}
+          onLocalOutputChange={s.handleLocalOutputChange}
+          onSaveSoftwareEq={s.handleSaveSoftwareEq}
+          onApplyTuningPreset={s.handleApplyTuningPreset}
+          onCommand={s.handleSoundbarCmd}
+        />
+      ),
+    },
+    routing: {
+      id: "routing",
+      title: "音源路由与低延迟",
+      icon: AudioLines,
+      content: (
+        <AudioRoutingPage
+          routing={s.routing}
+          runningApps={s.runningApps}
+          presets={s.presets}
+          audioEndpoints={s.audioEndpoints}
+          audioOptions={s.audioOptions}
+          latencyMs={s.latencyMs}
+          localBuffer={s.localBuffer}
+          actionBusy={s.actionBusy}
+          onSaveRouting={s.handleSaveRouting}
+          onLocalOutputChange={s.handleLocalOutputChange}
+          onSoloSingleApp={async (app) => {
+            await s.handleSaveRouting({
+              ...s.routing,
+              mode: "selected_apps",
+              selected_apps: [{ exe_name: app.exe_name, display_name: app.display_name }],
+            });
+            notify(`已切换为单独只播放「${app.display_name}」`);
+          }}
+          onRefreshApps={async () => {
+            s.setRunningApps(await backend.listRunningApps());
+          }}
+          onSaveAudioOptions={s.handleSaveAudioOptions}
+          onRefreshEndpoints={async () => {
+            s.setAudioEndpoints(await backend.listAudioOutputs());
+          }}
+          onApplyLatency={s.handleApplyLatency}
+          onSaveLocalBuffer={async (enabled) => {
+            await backend.saveLocalBuffer(enabled);
+            s.setLocalBuffer(enabled);
+            await s.handleSaveRouting({ ...s.routing, ultra_low_local_buffer: enabled });
+            notify(`24ms 本地超低延迟微缓冲已${enabled ? "开启" : "关闭"}`);
+          }}
+        />
+      ),
+    },
+    diagnostics: {
+      id: "diagnostics",
+      title: "运行诊断与日志",
+      icon: Activity,
+      content: (
+        <DiagnosticsPage
+          activeStreams={s.activeStreams}
+          sessionStatus={s.sessionStatus}
+          soundbar={s.soundbar}
+          localOutput={s.routing.local_output}
+          eqPresetLabel={activePresetLabel}
+          latencyMs={s.latencyMs}
+          runningAppCount={s.runningApps.length}
+          diagnosticsJson={s.diagnosticsJson}
+          logs={s.logs}
+          liveState={s.live.state}
+          liveTime={s.live.dataTime}
+          onRefreshDiagnostics={async () => {
+            const json = await backend.exportDiagnostics();
+            s.setDiagnosticsJson(json);
+            s.live.refresh();
+          }}
+        />
+      ),
+    },
+  };
+
+  const tabs = openTabs
+    .map((id) => pageMap[id])
+    .filter((item): item is WorkspaceItem => Boolean(item));
+
+  const quickCommands = useMemo(
+    () =>
+      navCommands(navigation, navigate, [
+        {
+          id: "cmd-out-sync",
+          label: "出声切换：电脑 + 回音壁 同时播放",
+          group: "双端与音源快捷切换",
+          keywords: "同时播放 双端 同步 电脑 回音壁 sync",
+          run: () => void s.handleLocalOutputChange("sync"),
+        },
+        {
+          id: "cmd-out-sb",
+          label: "出声切换：只让回音壁响（电脑静音）",
+          group: "双端与音源快捷切换",
+          keywords: "只让回音壁响 电脑静音 soundbar_only",
+          run: () => void s.handleLocalOutputChange("soundbar_only"),
+        },
+        {
+          id: "cmd-mode-all",
+          label: "音源切换：捕获电脑整机全部声音",
+          group: "双端与音源快捷切换",
+          keywords: "整机 全部 声音 system_all",
+          run: () => void s.handleQuickRouting("system_all"),
+        },
+        {
+          id: "cmd-mode-qq",
+          label: "音源切换：单独只播 QQ 音乐 / 已选软件",
+          group: "双端与音源快捷切换",
+          keywords: "QQ音乐 单独 某个软件 已选 selected_apps",
+          run: () => void s.handleQuickRouting("selected_apps", "QQMusic.exe"),
+        },
+        ...s.tuningPresets.map((p) => ({
+          id: `cmd-tune-${p.id}`,
+          label: `调音模式：${p.label}（${p.description}）`,
+          group: "一键调音模式",
+          keywords: `调音 EQ ${p.label} ${p.id}`,
+          run: () => void s.handleApplyTuningPreset(p.id),
+        })),
+      ]),
+    [navigation, navigate, s.tuningPresets],
+  );
 
   return (
-    <div className="airsend-frame">
-      <header className="airsend-topbar">
-        <div className="airsend-brand">
-          <span className="airsend-logo">
-            <Radio />
-          </span>
-          <span>AirSend-DIY</span>
-          {streaming && activeStream ? (
-            <StatusBadge tone="success">
-              正在播放：{activeStream.name} · {s.latencyMs}ms
-            </StatusBadge>
-          ) : (
-            <StatusBadge tone="neutral">未连接回音壁</StatusBadge>
-          )}
-        </div>
-        <div className="airsend-actions">
+    <AdminShell
+      logo={<Radio />}
+      brand={
+        <>
+          AirSend <small>DIY 无线音频台</small>
+        </>
+      }
+      crumbRoot="AirSend-DIY"
+      navigation={navigation}
+      tabs={tabs}
+      activeId={activeTab}
+      onNavigate={navigate}
+      onCloseTab={closeTab}
+      onCloseTabs={closeTabs}
+      globalShortcut
+      account={{
+        name: s.soundbar?.reachable ? s.soundbar.model : "本机音频引擎",
+        role:
+          s.activeStreams.length > 0
+            ? `${s.routing.local_output === "sync" ? "电脑+回音壁同播" : "回音壁独播"} · ${activePresetLabel}`
+            : "仅电脑本机出声 · 待推流",
+        detail: `回音壁 ${s.volumePct}% · 电脑 ${s.pcAudio.volume_pct}%${s.pcAudio.muted ? " (静音)" : ""}`,
+      }}
+      documentTitle={(title) => `${title} · AirSend-DIY`}
+      headerActions={
+        <>
+          <CommandPalette commands={quickCommands} globalShortcut />
           <AppearanceButton />
           <WindowControls />
-        </div>
-      </header>
-
-      <main className="airsend-main">
-        {/* admin-ui-audit-ignore page-title: 单屏桌面小工具不包多层侧栏外壳，隐藏 PageHeader 仅提供无障碍路标 */}
-        <PageHeader title="AirSend-DIY 无线投音与回音壁直控" />
-        <PageBody>
-          <SplitLayout
-            railWidth={390}
-            rail={
-              <SoundbarRemoteCard
-                soundbar={s.soundbar}
-                fallbackVolumePct={s.fallbackVolumePct}
-                onFallbackPreview={s.setFallbackVolumePct}
-                onFallbackCommit={s.handleFallbackVolume}
-                onRefresh={() => s.refreshSoundbar()}
-                onCommand={s.handleSoundbarCmd}
-              />
-            }
-          >
-            <Panel
-              title="1. 选择回音壁"
-              flush
-              actions={
-                <>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setManualOpen(true)}
-                  >
-                    <Plus />
-                    手动输 IP
-                  </Button>
-                  <IconButton
-                    size="sm"
-                    variant="outline"
-                    label="重新扫描局域网音箱"
-                    icon={<RefreshCw />}
-                    onClick={() => {
-                      void s.startDiscoveryScan().then(() => notify("正在重新扫描音箱"));
-                    }}
-                  />
-                </>
-              }
-            >
-              {s.streamError && (
-                <InlineAlert
-                  tone="error"
-                  title="连接提示"
-                  action={
-                    <Button size="sm" variant="ghost" onClick={() => s.setStreamError(null)}>
-                      知道了
-                    </Button>
-                  }
-                >
-                  {s.streamError}
-                </InlineAlert>
-              )}
-
-              {s.devices.length === 0 ? (
-                <StatePanel
-                  kind="empty"
-                  title="正在搜索局域网内的回音壁…"
-                  message="没搜到时可点右上角「手动输 IP」直接填 192.168.5.109"
-                  action={
-                    <Button size="sm" onClick={() => setManualOpen(true)}>
-                      <Plus />
-                      手动输入回音壁 IP
-                    </Button>
-                  }
-                />
-              ) : (
-                <ActionList
-                  label="局域网音箱列表"
-                  actionStyle="buttons"
-                  items={s.devices.map((d) => {
-                    const ip = primaryIpOf(d);
-                    const isActive = s.activeStreams.some(
-                      (st) => st.ip === ip && st.port === d.port,
-                    );
-                    const isConnecting = s.busyDeviceId === d.id;
-                    return {
-                      key: d.id,
-                      icon: <Speaker />,
-                      tone: isActive ? "brand" : "neutral",
-                      title: <strong>{d.name}</strong>,
-                      detail: `${ip} · ${d.supports_airplay2 ? "AirPlay 2 无损直连" : "AirPlay"}`,
-                      badge: isConnecting ? (
-                        <StatusBadge tone="info">连接中…</StatusBadge>
-                      ) : isActive ? (
-                        <StatusBadge tone="success">播放中</StatusBadge>
-                      ) : undefined,
-                      actions: [
-                        isActive
-                          ? {
-                              key: "stop",
-                              label: "停止播放",
-                              icon: <Pause />,
-                              disabled: s.actionBusy,
-                              onSelect: () => void s.handleStopAll(),
-                            }
-                          : {
-                              key: "play",
-                              label: "连接播放",
-                              primary: true,
-                              icon: <Play />,
-                              disabled: s.actionBusy || d.available === false,
-                              onSelect: () => void s.handleConnect(d),
-                            },
-                      ],
-                    };
-                  })}
-                />
-              )}
-            </Panel>
-
-            <Panel
-              title="2. 播什么声音（播放中可随时切）"
-              actions={
-                s.routing.mode !== "system_all" ? (
-                  <>
-                    <Button size="sm" variant="ghost" onClick={() => setCustomAppOpen(true)}>
-                      <Plus />
-                      其他软件
-                    </Button>
-                    <IconButton
-                      size="sm"
-                      variant="outline"
-                      label="刷新正在运行的软件"
-                      icon={<RefreshCw />}
-                      onClick={() => void s.refreshApps()}
-                    />
-                  </>
-                ) : undefined
-              }
-            >
-              <FormSection>
-                <FormField label="声音范围" htmlFor="simple-routing-mode" full>
-                  <SegmentedControl
-                    label="声音范围"
-                    value={s.routing.mode}
-                    onValueChange={(m) => void s.handleModeChange(m as RoutingMode)}
-                    options={[
-                      { value: "system_all", label: "电脑全部声音" },
-                      { value: "selected_apps", label: "只播选中软件" },
-                      { value: "exclude_apps", label: "排除微信等提示音" },
-                    ]}
-                  />
-                </FormField>
-
-                {s.routing.mode !== "system_all" && (
-                  <FormField
-                    label={
-                      s.routing.mode === "selected_apps"
-                        ? "点选要投到回音壁的软件（点亮即播，可多选）"
-                        : "点选不让进回音壁的软件（点亮即屏蔽）"
-                    }
-                    htmlFor="simple-app-chips"
-                    full
-                  >
-                    <ChipGroup
-                      label="选择软件"
-                      value={checkedApps}
-                      onValueChange={(next) => void s.handleAppChipsChange(next, appNameLookup)}
-                      options={appOptions}
-                    />
-                  </FormField>
-                )}
-
-                <FormField
-                  label="无线延迟档位"
-                  htmlFor="simple-latency"
-                  full
-                  hint="Q95K 无线低音炮与后环绕同步需至少 220ms，推荐 320ms 彻底不断续且比手机快 8 倍"
-                >
-                  <SegmentedControl
-                    label="无线延迟档位"
-                    disabled={s.actionBusy}
-                    value={latencyChoice}
-                    onValueChange={(v) => void s.handleApplyLatency(Number(v))}
-                    options={[
-                      { value: "250", label: "250ms 极速" },
-                      { value: "320", label: "320ms 推荐" },
-                      { value: "450", label: "450ms 影音" },
-                      { value: "600", label: "600ms 超稳" },
-                    ]}
-                  />
-                </FormField>
-
-                <FormField
-                  label="谁来响"
-                  htmlFor="simple-local-output"
-                  full
-                  hint={
-                    outputChoice === "sync"
-                      ? "电脑声音会自动延后，跟回音壁对齐一起响"
-                      : outputChoice === "local_only"
-                        ? "已断开回音壁，电脑自己正常出声"
-                        : "电脑本机静音，只有回音壁出声"
-                  }
-                >
-                  <SegmentedControl
-                    label="谁来响"
-                    disabled={s.actionBusy}
-                    value={outputChoice}
-                    onValueChange={(v) => {
-                      if (v === "local_only") {
-                        void s.handleStopAll();
-                        return;
-                      }
-                      void s.handleLocalOutput(v as LocalOutput).then(() => {
-                        const target = s.devices[0];
-                        if (!streaming && target) void s.handleConnect(target);
-                      });
-                    }}
-                    options={[
-                      { value: "soundbar_only", label: "只回音壁" },
-                      { value: "sync", label: "电脑+回音壁 同步" },
-                      { value: "local_only", label: "只电脑" },
-                    ]}
-                  />
-                </FormField>
-
-                {outputChoice === "sync" && (
-                  <FormField
-                    label="同步校准：电脑声音延后"
-                    htmlFor="simple-sync-delay"
-                    full
-                    hint="听到电脑比回音壁先响就往右拉，后响就往左拉"
-                  >
-                    <Slider
-                      id="simple-sync-delay"
-                      label="电脑声音延后"
-                      min={0}
-                      max={600}
-                      step={10}
-                      unit="ms"
-                      withInput
-                      value={syncDraft}
-                      onChange={setSyncDraft}
-                      onCommit={(v) => void s.handleSyncDelay(v)}
-                    />
-                  </FormField>
-                )}
-
-                {s.routing.mode === "system_all" && (
-                  <FormField label="整机抓音声卡" htmlFor="simple-endpoint">
-                    <Choice
-                      label="整机抓音声卡"
-                      value={s.audioOptions.device_id ?? "__default__"}
-                      onChange={(val) =>
-                        void s.handleSaveAudioOptions({
-                          ...s.audioOptions,
-                          device_id: val === "__default__" ? null : val,
-                        })
-                      }
-                      options={endpointChoices}
-                    />
-                  </FormField>
-                )}
-              </FormSection>
-            </Panel>
-          </SplitLayout>
-        </PageBody>
-      </main>
-
-      <ManualDeviceDialog
-        open={manualOpen}
-        onClose={() => setManualOpen(false)}
-        onAdd={async (ip, port, name) => {
-          const dev = await backend.addManualDevice(ip, port, name);
-          s.discoveredRef.current.set(dev.id, dev);
-          s.syncKnownDevices();
-          await s.refreshSoundbar(ip).catch(() => {});
-          notify(`已添加 ${dev.name}`);
-        }}
-      />
-
-      <FormDialog
-        open={customAppOpen}
-        title="添加其他软件 (.exe)"
-        description="输入软件进程名（如 CloudMusic.exe、foobar2000.exe），添加后点亮即可使用。"
-        dirty={Boolean(customExe.trim())}
-        submitLabel="添加"
-        onClose={() => setCustomAppOpen(false)}
-        onSubmit={async () => {
-          if (!customExe.trim()) {
-            throw new FormFieldErrors({ "custom-app-input": "请输入软件进程名，例如 CloudMusic.exe" });
-          }
-          await s.handleAddCustomApp(customExe);
-          setCustomExe("");
-          setCustomAppOpen(false);
-        }}
-      >
-        <FormSection>
-          <FormField label="软件进程名" htmlFor="custom-app-input" required full>
-            <Input
-              id="custom-app-input"
-              placeholder="例如 CloudMusic.exe"
-              value={customExe}
-              onChange={(e) => setCustomExe(e.target.value)}
-            />
-          </FormField>
-        </FormSection>
-      </FormDialog>
-    </div>
+        </>
+      }
+    />
   );
 }

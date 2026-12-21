@@ -157,10 +157,10 @@ fn set_hw_volume(ip: IpAddr, vol: i32) -> Result<(), String> {
     nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": vol }))
 }
 
-/// Converts a desired Q95K hardware volume (`0..=60`) into the AirPlay linear scalar (`0.0..=1.0`)
+/// Converts a desired Q95K hardware volume into the AirPlay linear scalar (`0.0..=1.0`)
 /// whose `20 * log10(v)` dB value maps back onto `vol` under StreamSDK's `-30 dB .. 0 dB -> 0 .. 100` curve.
-pub fn airplay_scalar_for_hw_volume(vol: i32) -> f32 {
-    let clamped = vol.clamp(0, USER_MAX_HW_VOLUME);
+pub fn airplay_scalar_for_hw_volume_capped(vol: i32, cap: i32) -> f32 {
+    let clamped = vol.clamp(0, cap.clamp(1, 100));
     if clamped <= 0 {
         return 0.0;
     }
@@ -168,21 +168,34 @@ pub fn airplay_scalar_for_hw_volume(vol: i32) -> f32 {
     10.0_f32.powf(target_db / 20.0).clamp(0.001, 1.0)
 }
 
-/// Picks the hardware volume to apply on connect: prefers the user's remembered volume (`0..=60`),
-/// falling back to `DEFAULT_HW_VOLUME` (20 %), never exceeding `USER_MAX_HW_VOLUME` (60) or `maxVolume`.
-pub fn pick_stream_volume(remembered: Option<i32>, max_volume: i32) -> i32 {
-    let cap = USER_MAX_HW_VOLUME.min(max_volume.max(1));
+pub fn airplay_scalar_for_hw_volume(vol: i32) -> f32 {
+    airplay_scalar_for_hw_volume_capped(vol, USER_MAX_HW_VOLUME)
+}
+
+/// Picks the hardware volume to apply on connect: prefers the user's remembered volume,
+/// falling back to `DEFAULT_HW_VOLUME` (20 %), never exceeding `user_cap` or `maxVolume`.
+pub fn pick_stream_volume_with_cap(remembered: Option<i32>, max_volume: i32, allow_full: bool) -> i32 {
+    let user_cap = if allow_full { 100 } else { USER_MAX_HW_VOLUME };
+    let cap = user_cap.min(max_volume.max(1));
     match remembered {
-        Some(v) if (0..=USER_MAX_HW_VOLUME).contains(&v) => v.min(cap),
+        Some(v) if (0..=user_cap).contains(&v) => v.min(cap),
         _ => DEFAULT_HW_VOLUME.min(cap),
     }
+}
+
+pub fn pick_stream_volume(remembered: Option<i32>, max_volume: i32) -> i32 {
+    pick_stream_volume_with_cap(remembered, max_volume, false)
 }
 
 /// Wakes the soundbar and applies the remembered (or 20 % default) hardware volume before AirPlay starts.
 ///
 /// Also returns the exact inverse-dB AirPlay scalar so RTSP `SET_PARAMETER volume` lands on the
 /// exact same hardware volume instead of jumping to ~80 %.
-pub fn ensure_awake_for_streaming(ip: IpAddr, remembered_vol: Option<i32>) -> Option<f32> {
+pub fn ensure_awake_for_streaming_with_cap(
+    ip: IpAddr,
+    remembered_vol: Option<i32>,
+    allow_full: bool,
+) -> Option<f32> {
     let power_val = nsdk_get_value(ip, "powermanager:target").ok()?;
     let target = power_val
         .get("powerTarget")
@@ -196,11 +209,12 @@ pub fn ensure_awake_for_streaming(ip: IpAddr, remembered_vol: Option<i32>) -> Op
     }
     let max_volume = read_i32_node(ip, "player:maxVolume").unwrap_or(100).max(1);
     let current = read_i32_node(ip, "player:volume");
-    let vol = pick_stream_volume(remembered_vol, max_volume);
+    let vol = pick_stream_volume_with_cap(remembered_vol, max_volume, allow_full);
     if current != Some(vol) {
         let _ = set_hw_volume(ip, vol);
     }
-    let ap_scalar = airplay_scalar_for_hw_volume(vol);
+    let user_cap = if allow_full { 100 } else { USER_MAX_HW_VOLUME };
+    let ap_scalar = airplay_scalar_for_hw_volume_capped(vol, user_cap);
     tracing::info!(%ip, ?current, ?remembered_vol, vol, max_volume, ap_scalar, "Soundbar hardware volume prepared for streaming");
     std::thread::spawn(move || {
         for wait_ms in [900u64, 1500] {
@@ -211,6 +225,10 @@ pub fn ensure_awake_for_streaming(ip: IpAddr, remembered_vol: Option<i32>) -> Op
         }
     });
     Some(ap_scalar)
+}
+
+pub fn ensure_awake_for_streaming(ip: IpAddr, remembered_vol: Option<i32>) -> Option<f32> {
+    ensure_awake_for_streaming_with_cap(ip, remembered_vol, false)
 }
 
 pub fn query_full_status(ip: IpAddr) -> SoundbarStatus {
@@ -294,15 +312,17 @@ pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatu
             }
         }
         SoundbarCommand::SetVolume { volume } => {
-            let v = volume.clamp(0, USER_MAX_HW_VOLUME);
+            let max_hw = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
+            let v = volume.clamp(0, max_hw);
             nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": v }))?;
         }
         SoundbarCommand::StepVolume { delta } => {
+            let max_hw = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
             let cur = nsdk_get_value(ip, "player:volume")
                 .ok()
                 .and_then(|v| v.get("i32_")?.as_i64())
                 .unwrap_or(20) as i32;
-            let next = (cur + delta).clamp(0, USER_MAX_HW_VOLUME);
+            let next = (cur + delta).clamp(0, max_hw);
             nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": next }))?;
         }
         SoundbarCommand::SetMute { muted } => {

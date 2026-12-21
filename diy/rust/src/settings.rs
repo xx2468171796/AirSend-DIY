@@ -82,8 +82,12 @@ pub struct DiyRoutingConfig {
     pub local_output: LocalOutput,
     /// How long PC speakers are delayed in `Sync` mode (0..=600 ms).
     pub sync_delay_ms: u32,
-    /// Remembered soundbar hardware volume (`0..=60`, default `20`).
+    /// Remembered soundbar hardware volume (`0..=60` by default, or `0..=100` when `allow_full_volume` is enabled).
     pub saved_hw_volume: Option<i32>,
+    /// Allow adjusting soundbar volume above the default 60% safety cap up to 100%.
+    pub allow_full_volume: bool,
+    /// Real-time 5-band digital equalizer & preamp settings.
+    pub software_eq: crate::dsp_eq::SoftwareEqConfig,
 }
 
 impl Default for DiyRoutingConfig {
@@ -100,6 +104,8 @@ impl Default for DiyRoutingConfig {
             local_output: LocalOutput::SoundbarOnly,
             sync_delay_ms: DEFAULT_SYNC_DELAY_MS,
             saved_hw_volume: Some(20),
+            allow_full_volume: false,
+            software_eq: crate::dsp_eq::SoftwareEqConfig::default(),
         }
     }
 }
@@ -109,7 +115,9 @@ impl DiyRoutingConfig {
         self.selected_apps = dedup_targets(self.selected_apps);
         self.excluded_apps = dedup_targets(self.excluded_apps);
         self.sync_delay_ms = self.sync_delay_ms.min(MAX_SYNC_DELAY_MS);
-        self.saved_hw_volume = Some(self.saved_hw_volume.unwrap_or(20).clamp(0, 60));
+        let cap = if self.allow_full_volume { 100 } else { 60 };
+        self.saved_hw_volume = Some(self.saved_hw_volume.unwrap_or(20).clamp(0, cap));
+        self.software_eq = self.software_eq.normalized();
         self
     }
 }

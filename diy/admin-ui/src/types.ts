@@ -52,6 +52,22 @@ export interface ReceiverPreferences {
   reconnect: boolean;
 }
 
+export interface SessionStatus {
+  generation: number;
+  mute_status: string;
+  group_mode: boolean;
+}
+
+export interface ActivityEntry {
+  id: string;
+  at: string;
+  actor: string;
+  summary: string;
+  target: string;
+  result: "ok" | "warning" | "failed";
+  detail?: string;
+}
+
 export type RoutingMode = "system_all" | "selected_apps" | "exclude_apps";
 
 /** Matches Rust `settings::LocalOutput` */
@@ -72,6 +88,32 @@ export interface RunningAudioApp {
   is_playing: boolean;
 }
 
+/** Matches Rust `dsp_eq::SoftwareEqConfig` */
+export interface SoftwareEqConfig {
+  enabled: boolean;
+  preset: string;
+  preamp_db: number;
+  bands_db: [number, number, number, number, number];
+}
+
+export interface TuningPresetInfo {
+  id: string;
+  label: string;
+  description: string;
+  preamp_db: number;
+  bands_db: [number, number, number, number, number];
+  hw_bass: number;
+  hw_treble: number;
+  hw_loudness: boolean;
+  hw_postprocessing: boolean;
+}
+
+export interface PcAudioState {
+  volume_pct: number;
+  muted: boolean;
+  endpoint_id: string;
+}
+
 /** Matches Rust `settings::DiyRoutingConfig` (`diy/rust/src/settings.rs`) */
 export interface DiyRoutingConfig {
   mode: RoutingMode;
@@ -82,6 +124,8 @@ export interface DiyRoutingConfig {
   local_output: LocalOutput;
   sync_delay_ms: number;
   saved_hw_volume?: number | null;
+  allow_full_volume: boolean;
+  software_eq: SoftwareEqConfig;
 }
 
 export interface LatencyPreset {
@@ -95,6 +139,8 @@ export interface DiyState {
   config: DiyRoutingConfig;
   running_apps: RunningAudioApp[];
   latency_presets: LatencyPreset[];
+  tuning_presets: TuningPresetInfo[];
+  pc_audio?: PcAudioState | null;
   default_latency_ms: number;
   min_latency_ms: number;
 }
