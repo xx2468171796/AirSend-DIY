@@ -79,13 +79,15 @@ pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
         // and leaves `Buffering` once buffered >= resume_ms; resume > refill deadlocks forever
         // (packets stop, input queue fills, soundbar goes silent).
         LiveStreamOptions {
-            buffer_ms: 64,
-            startup_ms: 24,
-            refill_ms: 24,
-            resume_ms: 16,
-            startup_timeout: Duration::from_millis(300),
-            sender_capacity: 2,
-            max_age: Some(Duration::from_millis(120)),
+            // Q95K 的 8 ms 编码帧需要留出网络和 WASAPI 调度余量。
+            // 过小的队列会让发送线程频繁欠载，表现为已连接但回音壁无声。
+            buffer_ms: 160,
+            startup_ms: 64,
+            refill_ms: 64,
+            resume_ms: 32,
+            startup_timeout: Duration::from_millis(800),
+            sender_capacity: 8,
+            max_age: Some(Duration::from_millis(250)),
         }
     } else {
         LiveStreamOptions::low_latency()
