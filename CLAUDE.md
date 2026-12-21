@@ -2,6 +2,9 @@
 
 @.ankotti/MEMORY.md
 
+## Start Here
+- Handoff status, open items and pitfalls: [docs/HANDOFF.md](docs/HANDOFF.md) (work on branch `diy`)
+
 ## Architecture & DIY Rules
 - Full architecture design: [docs/architecture.md](docs/architecture.md)
 - Upstream fork rules & hook manifest: [DIY.md](DIY.md) and [diy/registry.json](diy/registry.json)

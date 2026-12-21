@@ -1,6 +1,6 @@
 # AGENTS.md — AirSend-DIY
 
-See [.ankotti/MEMORY.md](.ankotti/MEMORY.md), [docs/architecture.md](docs/architecture.md), and [DIY.md](DIY.md).
+Start with [docs/HANDOFF.md](docs/HANDOFF.md) (branch `diy`). See [.ankotti/MEMORY.md](.ankotti/MEMORY.md), [docs/architecture.md](docs/architecture.md), and [DIY.md](DIY.md).
 
 ## Workflow Rules
 - Follow the `upstream-fork` standard: keep `main` untouched for `Pabldi08/AirSend`, put custom modules under `diy/rust/` and `diy/admin-ui/`, and register every upstream file touch in `diy/registry.json`.
