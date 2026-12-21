@@ -51,14 +51,10 @@ pub fn activate(data_dir: Option<PathBuf>) {
 
 /// Enable native gPTP hardware clock sync for all PTP-capable AirPlay 2 soundbars (e.g. TCL Q95K),
 /// not just Apple HomePods.
-pub fn select_timing_protocol(ptp_capable: bool, legacy: bool) -> Option<TimingProtocol> {
-    guarded_active("select_timing_protocol", || {
-        Some(if !legacy && ptp_capable {
-            TimingProtocol::Ptp
-        } else {
-            TimingProtocol::Ntp
-        })
-    })
+pub fn select_timing_protocol(_ptp_capable: bool, _legacy: bool) -> Option<TimingProtocol> {
+    // Q95K advertises PTP but reports a different epoch. Using that offset shifts
+    // RTP timestamps by decades and makes the receiver discard the audio packets.
+    guarded_active("select_timing_protocol", || Some(TimingProtocol::Ntp))
 }
 
 /// Wake StreamSDK soundbar from `networkStandby` and pin a safe hardware volume (default 25 %).
