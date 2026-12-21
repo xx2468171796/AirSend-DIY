@@ -81,6 +81,7 @@ export interface DiyRoutingConfig {
   system_device_id: string | null;
   local_output: LocalOutput;
   sync_delay_ms: number;
+  saved_hw_volume?: number | null;
 }
 
 export interface LatencyPreset {

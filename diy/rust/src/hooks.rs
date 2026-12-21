@@ -57,20 +57,21 @@ pub fn select_timing_protocol(_ptp_capable: bool, _legacy: bool) -> Option<Timin
     guarded_active("select_timing_protocol", || Some(TimingProtocol::Ntp))
 }
 
-/// Wake StreamSDK soundbar from `networkStandby` and pin a safe hardware volume (default 25 %).
-/// Returns the AirPlay volume mapping onto that hardware volume (overrides the caller's value).
-pub fn before_connect_receiver(ip: IpAddr, initial_volume: Option<f32>) -> Option<f32> {
+/// Wake StreamSDK soundbar from `networkStandby` and apply the user's remembered hardware volume
+/// (defaulting to 20 %). Returns the inverse-dB AirPlay scalar mapping onto that exact volume.
+pub fn before_connect_receiver(ip: IpAddr, _initial_volume: Option<f32>) -> Option<f32> {
     if !guard::is_active() {
         return None;
     }
     remember_soundbar_ip(ip);
-    soundbar_control::ensure_awake_for_streaming(ip, initial_volume)
+    let cfg = settings::load_config(&guard::data_dir());
+    soundbar_control::ensure_awake_for_streaming(ip, cfg.saved_hw_volume)
 }
 
-/// Provide a non-zero render delay window matching the soundbar pipeline (e.g. Q95K 75ms reserve).
+/// Provide a render delay window safely above Q95K's ~220ms wireless-subwoofer/rear-speaker floor.
 pub fn recommended_render_delay_ms(latency_ms: Option<u32>) -> Option<u32> {
     guarded_active("recommended_render_delay_ms", || {
-        Some(latency_ms.unwrap_or(latency::DIY_DEFAULT_LATENCY_MS).clamp(50, 250))
+        Some(latency_ms.unwrap_or(latency::DIY_DEFAULT_LATENCY_MS).clamp(250, 2000))
     })
 }
 
@@ -229,7 +230,16 @@ pub fn dispatch_ipc(action: &str, payload: Option<Value>) -> Result<Value, Strin
             let ip = active_soundbar_ip(ip_str)?;
             let cmd: SoundbarCommand =
                 serde_json::from_value(raw).map_err(|e| format!("invalid soundbar cmd: {e}"))?;
+            let is_vol_cmd = matches!(
+                cmd,
+                SoundbarCommand::SetVolume { .. } | SoundbarCommand::StepVolume { .. }
+            );
             let status = soundbar_control::execute_command(ip, cmd)?;
+            if is_vol_cmd && status.reachable {
+                let mut cfg = settings::load_config(&dir);
+                cfg.saved_hw_volume = Some(status.volume.clamp(0, soundbar_control::USER_MAX_HW_VOLUME));
+                let _ = settings::save_config(&dir, cfg);
+            }
             serde_json::to_value(status).map_err(|e| e.to_string())
         }
         _ => Err(format!("unknown diy action: {action}")),
@@ -254,8 +264,9 @@ mod tests {
         guard::with_active_for_test(tmp.clone(), || {
             assert_eq!(select_timing_protocol(true, false), Some(TimingProtocol::Ntp));
             assert_eq!(select_timing_protocol(true, true), Some(TimingProtocol::Ntp));
-            assert_eq!(recommended_render_delay_ms(Some(80)), Some(80));
-            assert_eq!(validate_latency(50), Some(Ok(())));
+            assert_eq!(recommended_render_delay_ms(Some(320)), Some(320));
+            assert_eq!(recommended_render_delay_ms(Some(450)), Some(450));
+            assert_eq!(validate_latency(250), Some(Ok(())));
             assert_eq!(cooldown_override(), Some(Duration::ZERO));
             let res = dispatch_ipc(
                 "quick_mode",

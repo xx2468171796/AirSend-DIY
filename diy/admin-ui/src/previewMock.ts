@@ -36,8 +36,8 @@ export const previewState = {
   activeStreams: [
     { ip: "192.168.5.109", port: 7000, name: "TCL Q95K-4953" },
   ] as StreamingInfo[],
-  volume: 1.0,
-  latencyMs: 100,
+  volume: 0.0631,
+  latencyMs: 320,
   audioOptions: {
     device_id: null,
     mute_local: true,
@@ -61,6 +61,7 @@ export const previewState = {
     system_device_id: null,
     local_output: "soundbar_only",
     sync_delay_ms: 100,
+    saved_hw_volume: 20,
   } as DiyRoutingConfig,
   runningApps: [
     {
@@ -93,7 +94,7 @@ export const previewState = {
     reachable: true,
     model: "TCL Q95K",
     power: "online",
-    volume: 32,
+    volume: 20,
     max_volume: 75,
     muted: false,
     bass: 2.0,

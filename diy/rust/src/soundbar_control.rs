@@ -141,9 +141,9 @@ pub fn nsdk_set_value(ip: IpAddr, node_path: &str, role: &str, value: Value) -> 
     http_request(ip, "POST", "/api/setData", Some(&payload)).map(|_| ())
 }
 
-/// Comfortable default hardware volume used when the soundbar's current volume is unknown or too loud.
-pub const DEFAULT_HW_VOLUME: i32 = 25;
-/// The owner never listens above 60 % on the soundbar; anything above is treated as unsafe on connect.
+/// Comfortable default hardware volume (20 %) when no remembered volume exists yet.
+pub const DEFAULT_HW_VOLUME: i32 = 20;
+/// The owner never listens above 60 % on the soundbar; anything above is clamped.
 pub const USER_MAX_HW_VOLUME: i32 = 60;
 
 fn read_i32_node(ip: IpAddr, node: &str) -> Option<i32> {
@@ -157,22 +157,32 @@ fn set_hw_volume(ip: IpAddr, vol: i32) -> Result<(), String> {
     nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": vol }))
 }
 
-/// Picks the hardware volume to keep while streaming: the current one when it is sane
-/// (1..=60), otherwise the 25 % default, never above the soundbar's own maxVolume.
-pub fn pick_stream_volume(current: Option<i32>, max_volume: i32) -> i32 {
+/// Converts a desired Q95K hardware volume (`0..=60`) into the AirPlay linear scalar (`0.0..=1.0`)
+/// whose `20 * log10(v)` dB value maps back onto `vol` under StreamSDK's `-30 dB .. 0 dB -> 0 .. 100` curve.
+pub fn airplay_scalar_for_hw_volume(vol: i32) -> f32 {
+    let clamped = vol.clamp(0, USER_MAX_HW_VOLUME);
+    if clamped <= 0 {
+        return 0.0;
+    }
+    let target_db = -30.0_f32 * (1.0 - (clamped as f32 / 100.0));
+    10.0_f32.powf(target_db / 20.0).clamp(0.001, 1.0)
+}
+
+/// Picks the hardware volume to apply on connect: prefers the user's remembered volume (`0..=60`),
+/// falling back to `DEFAULT_HW_VOLUME` (20 %), never exceeding `USER_MAX_HW_VOLUME` (60) or `maxVolume`.
+pub fn pick_stream_volume(remembered: Option<i32>, max_volume: i32) -> i32 {
     let cap = USER_MAX_HW_VOLUME.min(max_volume.max(1));
-    match current {
-        Some(v) if (1..=USER_MAX_HW_VOLUME).contains(&v) => v.min(cap),
+    match remembered {
+        Some(v) if (0..=USER_MAX_HW_VOLUME).contains(&v) => v.min(cap),
         _ => DEFAULT_HW_VOLUME.min(cap),
     }
 }
 
-/// Wakes the soundbar and fixes its hardware volume before AirPlay starts.
+/// Wakes the soundbar and applies the remembered (or 20 % default) hardware volume before AirPlay starts.
 ///
-/// TCL Q95K maps AirPlay volume 0.0..=1.0 onto 0..=`player:maxVolume`, so sending 1.0 jumps
-/// to max (55) and is far too loud. Returns the AirPlay volume that maps onto the chosen
-/// hardware volume, and re-applies the hardware volume after RTSP setup as a safety net.
-pub fn ensure_awake_for_streaming(ip: IpAddr, _requested_airplay_vol: Option<f32>) -> Option<f32> {
+/// Also returns the exact inverse-dB AirPlay scalar so RTSP `SET_PARAMETER volume` lands on the
+/// exact same hardware volume instead of jumping to ~80 %.
+pub fn ensure_awake_for_streaming(ip: IpAddr, remembered_vol: Option<i32>) -> Option<f32> {
     let power_val = nsdk_get_value(ip, "powermanager:target").ok()?;
     let target = power_val
         .get("powerTarget")
@@ -186,20 +196,21 @@ pub fn ensure_awake_for_streaming(ip: IpAddr, _requested_airplay_vol: Option<f32
     }
     let max_volume = read_i32_node(ip, "player:maxVolume").unwrap_or(100).max(1);
     let current = read_i32_node(ip, "player:volume");
-    let vol = pick_stream_volume(current, max_volume);
+    let vol = pick_stream_volume(remembered_vol, max_volume);
     if current != Some(vol) {
         let _ = set_hw_volume(ip, vol);
     }
-    tracing::info!(%ip, ?current, vol, max_volume, "Soundbar hardware volume prepared for streaming");
+    let ap_scalar = airplay_scalar_for_hw_volume(vol);
+    tracing::info!(%ip, ?current, ?remembered_vol, vol, max_volume, ap_scalar, "Soundbar hardware volume prepared for streaming");
     std::thread::spawn(move || {
-        for wait_ms in [1800u64, 1500] {
+        for wait_ms in [900u64, 1500] {
             std::thread::sleep(Duration::from_millis(wait_ms));
             if read_i32_node(ip, "player:volume").is_some_and(|now| now != vol) {
                 let _ = set_hw_volume(ip, vol);
             }
         }
     });
-    Some((vol as f32 / max_volume as f32).clamp(0.01, 1.0))
+    Some(ap_scalar)
 }
 
 pub fn query_full_status(ip: IpAddr) -> SoundbarStatus {
@@ -346,13 +357,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stream_volume_defaults_to_25_and_never_exceeds_60_or_device_max() {
-        assert_eq!(pick_stream_volume(None, 55), 25);
-        assert_eq!(pick_stream_volume(Some(0), 55), 25);
-        assert_eq!(pick_stream_volume(Some(80), 100), 25);
-        assert_eq!(pick_stream_volume(Some(40), 100), 40);
+    fn stream_volume_defaults_to_20_remembers_user_choice_and_inverts_airplay_db() {
+        assert_eq!(pick_stream_volume(None, 55), 20);
+        assert_eq!(pick_stream_volume(Some(80), 100), 20);
+        assert_eq!(pick_stream_volume(Some(20), 55), 20);
+        assert_eq!(pick_stream_volume(Some(35), 100), 35);
         assert_eq!(pick_stream_volume(Some(58), 55), 55);
-        assert_eq!(pick_stream_volume(None, 20), 20);
+        assert_eq!(pick_stream_volume(None, 15), 15);
+
+        for target in [10, 20, 25, 35, 55, 60] {
+            let scalar = airplay_scalar_for_hw_volume(target);
+            let db = 20.0 * scalar.log10();
+            let q95k_mapped = ((30.0 + db) / 30.0 * 100.0).round() as i32;
+            assert_eq!(q95k_mapped, target);
+        }
     }
 }
 

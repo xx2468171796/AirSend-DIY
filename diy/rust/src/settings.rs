@@ -82,6 +82,8 @@ pub struct DiyRoutingConfig {
     pub local_output: LocalOutput,
     /// How long PC speakers are delayed in `Sync` mode (0..=600 ms).
     pub sync_delay_ms: u32,
+    /// Remembered soundbar hardware volume (`0..=60`, default `20`).
+    pub saved_hw_volume: Option<i32>,
 }
 
 impl Default for DiyRoutingConfig {
@@ -97,6 +99,7 @@ impl Default for DiyRoutingConfig {
             system_device_id: None,
             local_output: LocalOutput::SoundbarOnly,
             sync_delay_ms: DEFAULT_SYNC_DELAY_MS,
+            saved_hw_volume: Some(20),
         }
     }
 }
@@ -106,6 +109,7 @@ impl DiyRoutingConfig {
         self.selected_apps = dedup_targets(self.selected_apps);
         self.excluded_apps = dedup_targets(self.excluded_apps);
         self.sync_delay_ms = self.sync_delay_ms.min(MAX_SYNC_DELAY_MS);
+        self.saved_hw_volume = Some(self.saved_hw_volume.unwrap_or(20).clamp(0, 60));
         self
     }
 }

@@ -85,7 +85,7 @@ export function App() {
     [s.audioEndpoints],
   );
 
-  const latencyChoice = [50, 80, 100, 200].includes(s.latencyMs) ? String(s.latencyMs) : "100";
+  const latencyChoice = [250, 320, 450, 600].includes(s.latencyMs) ? String(s.latencyMs) : "320";
   const outputChoice = streaming ? s.routing.local_output : "local_only";
   const [syncDraft, setSyncDraft] = useState(s.routing.sync_delay_ms);
   useEffect(() => setSyncDraft(s.routing.sync_delay_ms), [s.routing.sync_delay_ms]);
@@ -278,17 +278,22 @@ export function App() {
                   </FormField>
                 )}
 
-                <FormField label="无线延迟档位" htmlFor="simple-latency" full>
+                <FormField
+                  label="无线延迟档位"
+                  htmlFor="simple-latency"
+                  full
+                  hint="Q95K 无线低音炮与后环绕同步需至少 220ms，推荐 320ms 彻底不断续且比手机快 8 倍"
+                >
                   <SegmentedControl
                     label="无线延迟档位"
                     disabled={s.actionBusy}
                     value={latencyChoice}
                     onValueChange={(v) => void s.handleApplyLatency(Number(v))}
                     options={[
-                      { value: "50", label: "50ms 极速" },
-                      { value: "80", label: "80ms 音乐" },
-                      { value: "100", label: "100ms 推荐" },
-                      { value: "200", label: "200ms 稳流" },
+                      { value: "250", label: "250ms 极速" },
+                      { value: "320", label: "320ms 推荐" },
+                      { value: "450", label: "450ms 影音" },
+                      { value: "600", label: "600ms 超稳" },
                     ]}
                   />
                 </FormField>

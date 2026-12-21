@@ -39,7 +39,7 @@ export function SoundbarRemoteCard(props: {
   // 业主习惯：回音壁平时最多开到 60，默认 25
   const volMax = Math.min(60, sb?.max_volume ?? 60);
 
-  const [volDraft, setVolDraft] = useState(sb?.volume ?? 30);
+  const [volDraft, setVolDraft] = useState(sb?.volume ?? 20);
   const [bassDraft, setBassDraft] = useState(sb?.bass ?? 0);
   const [trebleDraft, setTrebleDraft] = useState(sb?.treble ?? 0);
   const [busy, setBusy] = useState(false);
@@ -178,7 +178,7 @@ export function SoundbarRemoteCard(props: {
       ) : (
         <FormSection>
           <FormField
-            label={`主音量（机身屏幕同步 · 最大 ${volMax}）`}
+            label={`主音量（已开启记忆 · 默认 20 / 上限 ${volMax}）`}
             htmlFor="remote-vol"
             full
           >

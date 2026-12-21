@@ -29,7 +29,16 @@ const DEFAULT_ROUTING: DiyRoutingConfig = {
   system_device_id: null,
   local_output: "soundbar_only",
   sync_delay_ms: 100,
+  saved_hw_volume: 20,
 };
+
+/** Inverts AirPlay's `-30..0 dB -> 0..100` curve so RTSP `20 * log10(scalar)` maps onto `pct` (0..60). */
+function airplayScalarForHwVol(pct: number): number {
+  const clamped = Math.max(0, Math.min(60, pct));
+  if (clamped <= 0) return 0;
+  const db = -30 * (1 - clamped / 100);
+  return Math.min(1, Math.max(0.001, Math.pow(10, db / 20)));
+}
 
 export function useAirSendState() {
   const notify = useNotify();
@@ -40,9 +49,9 @@ export function useAirSendState() {
   const [actionBusy, setActionBusy] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
 
-  // 回音壁直控不可用时的无线兜底音量，启动默认 25%，仍受 60% 上限约束。
-  const [fallbackVolumePct, setFallbackVolumePct] = useState(25);
-  const [latencyMs, setLatencyMs] = useState(100);
+  // 默认记忆音量 20%，受 60% 安全上限约束。
+  const [fallbackVolumePct, setFallbackVolumePct] = useState(20);
+  const [latencyMs, setLatencyMs] = useState(320);
   const [audioEndpoints, setAudioEndpoints] = useState<AudioEndpoint[]>([]);
   const [audioOptions, setAudioOptions] = useState<AudioOptions>({
     device_id: null,
@@ -147,7 +156,7 @@ export function useAirSendState() {
         onSoundbarUpdated: (sb) => setSoundbar(sb),
       });
 
-      const [vol, lat, endpoints, opts, diy, streams, sb] = await Promise.all([
+      const [, lat, endpoints, opts, diy, streams, sb] = await Promise.all([
         backend.getVolume(),
         backend.getLatency(),
         backend.listAudioOutputs(),
@@ -165,7 +174,8 @@ export function useAirSendState() {
       setRunningApps(diy.running_apps);
       setActiveStreams(streams);
       if (sb) setSoundbar(sb);
-      setFallbackVolumePct(Math.round(Math.max(0.1, Math.min(1, vol)) * 100));
+      const remembered = Math.max(0, Math.min(60, diy.config.saved_hw_volume ?? 20));
+      setFallbackVolumePct(remembered);
 
       if (streams.length === 0) {
         const last = await backend.getLastDevice().catch(() => null);
@@ -193,8 +203,7 @@ export function useAirSendState() {
             const route = routesFor(discoveredRef.current, found)[0] ?? found;
             try {
               setBusyDeviceId(found.id);
-              // 回音壁可直控时由后端按机身音量（默认 25）换算无线音量，这里只给兜底值
-              const useVol = Math.min(0.6, prefs?.volume ?? 0.25);
+              const useVol = airplayScalarForHwVol(remembered);
               const started = await backend.startStreaming({
                 deviceId: route.id,
                 ip: last.ip,
@@ -203,6 +212,7 @@ export function useAirSendState() {
                 volume: useVol,
                 latencyMs: useLat,
               });
+              await backend.patchReceiverPreferences(found.id, { volume: useVol }).catch(() => {});
               setActiveStreams([started]);
               void refreshSoundbar(last.ip).catch(() => {});
             } catch (err) {
@@ -229,10 +239,11 @@ export function useAirSendState() {
     setStreamError(null);
     try {
       const ip = primaryIpOf(device);
-      const sb = await refreshSoundbar(ip).catch(() => undefined);
+      await refreshSoundbar(ip).catch(() => undefined);
       const prefs = await backend.getReceiverPreferences(device.id).catch(() => null);
       const useLat = prefs?.latency_ms ?? latencyMs;
-      const useVol = sb?.reachable ? 0.25 : (prefs?.volume ?? fallbackVolumePct / 100);
+      const memVol = Math.max(0, Math.min(60, routing.saved_hw_volume ?? fallbackVolumePct));
+      const useVol = airplayScalarForHwVol(memVol);
       const route = routesFor(discoveredRef.current, device)[0] ?? device;
 
       await backend.startStreaming({
@@ -243,8 +254,9 @@ export function useAirSendState() {
         volume: useVol,
         latencyMs: useLat,
       });
+      await backend.patchReceiverPreferences(device.id, { volume: useVol }).catch(() => {});
       await backend.saveLastDevice({ ip, port: route.port, name: device.name });
-      setTimeout(() => void refreshSoundbar(ip).catch(() => {}), 3600);
+      setTimeout(() => void refreshSoundbar(ip).catch(() => {}), 1500);
       setLatencyMs(useLat);
       setActiveStreams(await backend.listStreaming());
       notify(`已连接 ${device.name}`);
@@ -349,12 +361,21 @@ export function useAirSendState() {
   const handleSoundbarCmd = async (cmd: SoundbarCommandPayload): Promise<SoundbarStatus> => {
     const updated = await backend.sendSoundbarCommand({ ...cmd, ip: cmd.ip ?? targetSoundbarIp });
     setSoundbar(updated);
+    if (cmd.cmd === "set_volume" || cmd.cmd === "step_volume") {
+      const clamped = Math.max(0, Math.min(60, updated.volume));
+      setFallbackVolumePct(clamped);
+      setRouting((prev) => ({ ...prev, saved_hw_volume: clamped }));
+      await backend.setStreamVolume(airplayScalarForHwVol(clamped), false).catch(() => {});
+    }
     return updated;
   };
 
   const handleFallbackVolume = async (pct: number) => {
-    setFallbackVolumePct(pct);
-    await backend.setStreamVolume(Math.max(0, Math.min(1, pct / 100)), activeStreams.length > 0);
+    const clamped = Math.max(0, Math.min(60, pct));
+    setFallbackVolumePct(clamped);
+    const saved = await backend.saveRouting({ ...routing, saved_hw_volume: clamped }).catch(() => null);
+    if (saved) setRouting(saved);
+    await backend.setStreamVolume(airplayScalarForHwVol(clamped), activeStreams.length > 0);
   };
 
   /** 谁来响：只回音壁（电脑静音）/ 电脑+回音壁同步 */

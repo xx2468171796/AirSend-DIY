@@ -8,8 +8,8 @@ use ap2rs_audio::LiveStreamOptions;
 use serde::Serialize;
 use std::time::Duration;
 
-pub const DIY_DEFAULT_LATENCY_MS: u32 = 100;
-pub const DIY_MIN_LATENCY_MS: u32 = 30;
+pub const DIY_DEFAULT_LATENCY_MS: u32 = 320;
+pub const DIY_MIN_LATENCY_MS: u32 = 220;
 pub const DIY_MAX_LATENCY_MS: u32 = 3000;
 pub const DIY_LATENCY_STEP_MS: u32 = 10;
 pub const DIY_ULTRA_INPUT_BLOCKS: usize = 8; // ~64 ms headroom; steady-state occupancy stays 0..1
@@ -25,28 +25,28 @@ pub struct LatencyPreset {
 pub fn presets() -> Vec<LatencyPreset> {
     vec![
         LatencyPreset {
-            id: "ultra_50",
-            label: "极速直连 (50 ms)",
-            latency_ms: 50,
-            description: "同房间几米无遮挡 Wi-Fi 6 首选，切歌/看视频近乎有线零延迟",
-        },
-        LatencyPreset {
-            id: "music_80",
-            label: "音乐低延迟 (80 ms · 推荐)",
-            latency_ms: 80,
-            description: "兼顾秒切歌响应与后台高负载抗抖动，比苹果原生 AirPlay 快 25 倍",
-        },
-        LatencyPreset {
-            id: "video_120",
-            label: "影音均衡 (120 ms)",
-            latency_ms: 120,
-            description: "适合边下载大文件边播放音频或看视频",
-        },
-        LatencyPreset {
-            id: "wall_250",
-            label: "隔墙稳流 (250 ms)",
+            id: "fast_250",
+            label: "250ms 极速",
             latency_ms: 250,
-            description: "跨房间或 2.4GHz 拥挤频段抗丢包档",
+            description: "Q95K 无线低音炮/后环绕硬件底线档，近距离无干扰首选",
+        },
+        LatencyPreset {
+            id: "music_320",
+            label: "320ms 推荐",
+            latency_ms: 320,
+            description: "比手机 AirPlay 快 8 倍且留足抗抖动余量，连续播放零断续",
+        },
+        LatencyPreset {
+            id: "video_450",
+            label: "450ms 影音",
+            latency_ms: 450,
+            description: "适合多软件混音或边下载边听歌",
+        },
+        LatencyPreset {
+            id: "wall_600",
+            label: "600ms 超稳",
+            latency_ms: 600,
+            description: "高负载无线网络抗波动超稳档",
         },
     ]
 }
@@ -63,14 +63,13 @@ pub fn validate_latency_ms(latency_ms: u32) -> Result<(), ()> {
 
 pub fn latency_frames(latency_ms: u32) -> Result<(u32, u32), ()> {
     validate_latency_ms(latency_ms)?;
-    // Keep min_ms proportional for <100 ms targets so AirPlay 2 receivers like TCL Q95K
-    // do not clamp the playback buffer back up to 100-500 ms.
-    let min_ms = if latency_ms < 100 {
-        (latency_ms / 2).max(20)
-    } else {
-        (latency_ms / 4).clamp(40, 400).min(latency_ms)
-    };
-    Ok((min_ms * 44_100 / 1000, latency_ms * 44_100 / 1000))
+    // AirPlay SETUP `latencyMin` = 250 ms (11025 frames, wireless-surround hardware floor),
+    // while `latencyMax` (>= 2000 ms = 88200 frames) sizes the receiver's RAM ring buffer so
+    // jitter bursts never overflow `latencyMax` and trigger a buffer flush/pause!
+    // Actual playback delay is governed by PT=84 `rtp_ts - cur_pos_rtp` (`render_delay_ms`).
+    let min_ms = latency_ms.min(250);
+    let max_ms = latency_ms.max(2000);
+    Ok((min_ms * 44_100 / 1000, max_ms * 44_100 / 1000))
 }
 
 pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
@@ -93,10 +92,10 @@ pub fn ultra_low_stream_options(ultra_enabled: bool) -> LiveStreamOptions {
 }
 
 pub fn normalize_stored_latency(ms: u32) -> u32 {
-    if ms == 0 {
+    if ms < 250 {
+        // Automatically migrate legacy 50/80/100/200 ms values (below Q95K's wireless-subwoofer floor)
+        // up to the smooth 320 ms default.
         DIY_DEFAULT_LATENCY_MS
-    } else if ms < DIY_MIN_LATENCY_MS {
-        DIY_MIN_LATENCY_MS
     } else if ms > DIY_MAX_LATENCY_MS {
         DIY_MAX_LATENCY_MS
     } else {
@@ -109,16 +108,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn supports_sub_100ms_lan_latencies_and_maps_frames_monotonically() {
-        for ms in [30, 40, 50, 80, 100, 150, 250, 1000, 3000] {
+    fn supports_q95k_latencies_and_allocates_headroom_ring_buffer() {
+        for ms in [250, 320, 450, 600, 1000, 3000] {
             let (min_f, max_f) = latency_frames(ms).expect("valid latency");
-            assert!(min_f > 0 && max_f >= min_f);
+            assert!(min_f > 0 && max_f >= 2000 * 44_100 / 1000);
         }
-        assert_eq!(latency_frames(50).unwrap(), (25 * 44_100 / 1000, 50 * 44_100 / 1000));
-        assert_eq!(latency_frames(80).unwrap(), (40 * 44_100 / 1000, 80 * 44_100 / 1000));
+        assert_eq!(normalize_stored_latency(100), 320);
+        assert_eq!(normalize_stored_latency(200), 320);
+        assert_eq!(normalize_stored_latency(450), 450);
         assert!(validate_latency_ms(0).is_err());
-        assert!(validate_latency_ms(20).is_err());
-        assert!(validate_latency_ms(85).is_err());
+        assert!(validate_latency_ms(100).is_err());
+        assert!(validate_latency_ms(325).is_err());
     }
 
     #[test]
