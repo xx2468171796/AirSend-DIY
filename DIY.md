@@ -49,6 +49,8 @@
 | `src-tauri/src/lib.rs` | `fn open_latest_release(` | `airsend_diy::hooks::dispatch_ipc` | `flexible-audio-routing` | 统一 DIY 前端命令网关 diy_dispatch |
 | `src-tauri/src/lib.rs` | `open_latest_release,` | `diy_dispatch,` | `flexible-audio-routing` | 注册 diy_dispatch 到 Tauri invoke_handler |
 | `src-tauri/src/lib.rs` | `app.manage(tray_items);` | `airsend_diy::tauri_host::install` | `ankotti-admin-ui-console` | 激活 DIY 运行时模式并注入托盘快捷切音源与回音壁直控菜单 |
+| `src-tauri/src/lib.rs` | `pub fn run()` | `airsend_diy::hooks::maybe_run_watchdog_cli` | `pc-soundbar-sync` | 跨进程无窗口音频防静音看门狗入口，确保崩溃或强杀进程后 1ms 自动恢复 FxSound 与本机声卡发声 |
+| `src-tauri/src/lib.rs` | `airsend_engine::disconnect_device` | `airsend_diy::hooks::on_app_exit` | `pc-soundbar-sync` | 托盘退出前同步解除所有本机声卡与虚拟调音器静音状态 |
 
 ### 其他构建与配置改动 (`OTHER_CHANGES`)
 

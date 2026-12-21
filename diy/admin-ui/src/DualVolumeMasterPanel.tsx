@@ -1,15 +1,19 @@
-import { AppWindow, Sparkles, Speaker } from "lucide-react";
+import { AppWindow, ShieldCheck, Sparkles, Speaker } from "lucide-react";
 import {
   Button,
   ButtonGroup,
   Choice,
   FormField,
   FormSection,
+  InlineAlert,
   Panel,
   SegmentedControl,
   Slider,
   Switch,
+  errorText,
+  useNotify,
 } from "@ankotti/admin-ui";
+import { repairPcAudioIpc, togglePreserveNativeFxIpc } from "./airSendHelpers";
 import type {
   CalibrationReport,
   DiyRoutingConfig,
@@ -51,6 +55,7 @@ export function DualVolumeMasterPanel(props: {
   onSelectQuality: (q: StreamQualityMode) => Promise<void>;
   onNavigate: (tabId: string) => void;
 }) {
+  const notify = useNotify();
   const outputSelectorValue = !props.streaming
     ? "pc_only"
     : props.localOutput === "sync"
@@ -59,13 +64,27 @@ export function DualVolumeMasterPanel(props: {
 
   const selectedAppsSummary =
     props.routing.selected_apps.map((a) => a.display_name).join("、") || "QQ 音乐";
+  const hasVirtualEnhancer = props.pcAudio.topology_kind === "virtual_enhancer";
 
   return (
     <Panel
       title="双端同步出声、实时双音量与一键自动校准总控"
-      description="拖动任意滑块在移动过程中即实时生效（RTSP + 8080 双通道同步驱动）；开启「电脑 + 回音壁 同时播放」时自动消除双端回声并对齐毫秒级延迟。"
+      description="自动识别本机有无 FxSound / Sonar 等虚拟调音软件并搭载跨进程退出防静音看门狗（退出软件或强杀进程 1ms 自动恢复电脑原声，绝不静音）。"
       actions={
         <>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void repairPcAudioIpc().then(
+                () => notify("已一键恢复电脑声卡与 FxSound 所有会话发声状态"),
+                (err) => notify(errorText(err, "恢复本机音频失败"), "error"),
+              );
+            }}
+          >
+            <ShieldCheck />
+            恢复本机声音
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -87,6 +106,19 @@ export function DualVolumeMasterPanel(props: {
         </>
       }
     >
+      {props.pcAudio.topology_summary && (
+        <InlineAlert
+          tone="info"
+          title={props.pcAudio.topology_summary}
+        >
+          {hasVirtualEnhancer
+            ? props.routing.preserve_native_fx
+              ? "当前已开启「保留 FxSound / 系统原生音效直出」：不静音 FxSound，100% 保留您在 FxSound 内原有的全部调音设置。"
+              : "当前处于「毫秒级延迟同步接管」：推流同步期间由本软件对齐双端延迟防回音；停止推流或退出本软件时，跨进程看门狗将在 1ms 内自动恢复 FxSound 原声；若想边推流边继续使用 FxSound 自身调音，请打开下方「保留 FxSound 原生音效直出」开关。"
+            : "已自动识别为无虚拟调音软件的原生物理声卡直出模式，不会修改任何第三方应用混音器状态。"}
+        </InlineAlert>
+      )}
+
       <FormSection>
         <FormField
           label="谁来出声（支持电脑与回音壁精准同步播放）"
@@ -298,6 +330,28 @@ export function DualVolumeMasterPanel(props: {
             id="home-pc-mute"
             checked={props.pcAudio.muted}
             onCheckedChange={(m) => void props.onPcMuteChange(m)}
+          />
+        </FormField>
+
+        <FormField
+          label="保留 FxSound / 系统第三方调音软件原生直出"
+          htmlFor="preserve-native-fx"
+          hint="开启后本机音箱完全走 FxSound 原生直出（100% 保留 FxSound 内原有调音效果，不再接管本机延迟线）"
+        >
+          <Switch
+            id="preserve-native-fx"
+            checked={Boolean(props.routing.preserve_native_fx)}
+            onCheckedChange={(val) => {
+              void togglePreserveNativeFxIpc(props.routing, val).then(
+                () =>
+                  notify(
+                    val
+                      ? "已开启保留 FxSound 原生音效直出（本机不再静音 FxSound）"
+                      : "已切换为毫秒级双端延迟同步对齐模式",
+                  ),
+                (err) => notify(errorText(err, "切换模式失败"), "error"),
+              );
+            }}
           />
         </FormField>
       </FormSection>

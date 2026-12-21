@@ -24,7 +24,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             MenuItemBuilder::with_id("diy_mode_apps", "音源：仅已选软件 (QQ 音乐等)").build(app)?;
         let mode_excl =
             MenuItemBuilder::with_id("diy_mode_excl", "音源：整机声音 (排除微信等)").build(app)?;
-        let quit = MenuItemBuilder::with_id("diy_quit", "退出 AirSend-DIY").build(app)?;
+        let repair_pc =
+            MenuItemBuilder::with_id("diy_repair_pc", "本机声音：一键恢复电脑 / FxSound 发声").build(app)?;
+        let quit = MenuItemBuilder::with_id("diy_quit", "退出 AirSend-DIY（自动还原声卡）").build(app)?;
 
         let menu = MenuBuilder::new(app)
             .item(&show)
@@ -37,6 +39,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             .item(&mode_apps)
             .item(&mode_excl)
             .separator()
+            .item(&repair_pc)
             .item(&quit)
             .build()?;
 
@@ -58,7 +61,15 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             "diy_mode_all" => apply_tray_mode(app_handle, "system_all"),
             "diy_mode_apps" => apply_tray_mode(app_handle, "selected_apps"),
             "diy_mode_excl" => apply_tray_mode(app_handle, "exclude_apps"),
-            "diy_quit" => app_handle.exit(0),
+            "diy_repair_pc" => {
+                hooks::on_app_exit();
+                let _ = app_handle.emit("diy://routing-changed", json!({ "repaired": true }));
+            }
+            "diy_quit" => {
+                // Synchronously unmute FxSound & all physical endpoints BEFORE exiting!
+                hooks::on_app_exit();
+                app_handle.exit(0);
+            }
             _ => {}
         });
     }

@@ -216,6 +216,19 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
             "ai_api_port": crate::ai_api::current_port(),
         })),
         "pc_audio_set" => handle_pc_audio_set(&dir, payload),
+        "repair_pc_audio" => {
+            #[cfg(windows)]
+            {
+                let cfg = settings::load_config(&dir);
+                crate::pc_audio::emergency_restore_all(&dir);
+                let st = crate::pc_audio::get_state(cfg.system_device_id.as_deref(), Some(&dir))?;
+                let out = json!({ "ok": true, "pc_audio": st });
+                crate::ai_api::emit_ui_event("diy://routing-changed", &out);
+                Ok(out)
+            }
+            #[cfg(not(windows))]
+            Ok(json!({ "ok": true }))
+        }
         "set_eq" => {
             let raw = payload.ok_or_else(|| "missing eq payload".to_string())?;
             let eq: SoftwareEqConfig =
@@ -275,7 +288,9 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
                 serde_json::from_value(raw).map_err(|e| format!("invalid routing config: {e}"))?;
             let saved = settings::save_config(&dir, cfg)?;
             multi_capture::notify_routing_changed(saved.clone());
-            Ok(json!({ "config": saved, "hot_switched": true }))
+            let out = json!({ "config": saved, "hot_switched": true });
+            crate::ai_api::emit_ui_event("diy://routing-changed", &out);
+            Ok(out)
         }
         "quick_mode" => {
             let mode_str = payload

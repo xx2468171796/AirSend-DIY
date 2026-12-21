@@ -137,6 +137,10 @@ export interface PcAudioState {
   muted: boolean;
   endpoint_id: string;
   endpoint_name?: string;
+  topology_kind?: "direct_physical" | "virtual_enhancer" | string;
+  default_endpoint_name?: string;
+  bridge_app_name?: string | null;
+  topology_summary?: string;
 }
 
 export interface MicEndpointInfo {
@@ -195,6 +199,7 @@ export interface DiyRoutingConfig {
   ultra_low_local_buffer: boolean;
   system_device_id: string | null;
   local_output: LocalOutput;
+  preserve_native_fx?: boolean;
   sync_delay_ms: number;
   auto_sync_track: boolean;
   sync_offset_ms: number;

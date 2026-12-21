@@ -49,6 +49,18 @@ pub fn active_soundbar_ip(explicit: Option<&str>) -> Result<IpAddr, String> {
     "192.168.5.109".parse().map_err(|e: std::net::AddrParseError| e.to_string())
 }
 
+pub fn maybe_run_watchdog_cli() -> bool {
+    crate::audio_watchdog::maybe_run_from_cli_args()
+}
+
+pub fn on_app_exit() {
+    #[cfg(windows)]
+    {
+        let dir = guard::data_dir();
+        crate::pc_audio::emergency_restore_all(&dir);
+    }
+}
+
 pub fn activate(data_dir: Option<PathBuf>) {
     guard::activate_runtime(data_dir);
     let dir = guard::data_dir();
@@ -58,15 +70,14 @@ pub fn activate(data_dir: Option<PathBuf>) {
     crate::stream_quality::set_live_quality(cfg.stream_quality);
     if std::env::var_os("AIRSEND_DISABLE_AI_API").is_none() {
         crate::ai_api::start_server_once();
+        crate::audio_watchdog::ensure_watchdog_spawned(&dir);
     }
     #[cfg(windows)]
     {
         crate::local_sync::set_delay_ms(cfg.sync_delay_ms);
         let journal = crate::session_mute::journal_path(&dir);
-        std::thread::spawn(move || {
-            crate::session_mute::restore_from_journal(&journal);
-            crate::pc_audio::restore_on_startup(&dir);
-        });
+        crate::session_mute::restore_from_journal(&journal);
+        crate::pc_audio::restore_on_startup(&dir);
     }
 }
 

@@ -38,6 +38,7 @@ export const DEFAULT_ROUTING: DiyRoutingConfig = {
   ultra_low_local_buffer: true,
   system_device_id: null,
   local_output: "soundbar_only",
+  preserve_native_fx: false,
   sync_delay_ms: 225,
   auto_sync_track: true,
   sync_offset_ms: -95,
@@ -151,6 +152,18 @@ export async function fetchTelemetryIpc(): Promise<{
     action: "get_telemetry",
     payload: null,
   });
+}
+
+export async function repairPcAudioIpc(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("diy_dispatch", { action: "repair_pc_audio", payload: null });
+}
+
+export async function togglePreserveNativeFxIpc(
+  current: DiyRoutingConfig,
+  preserve_native_fx: boolean,
+): Promise<DiyRoutingConfig> {
+  return backend.saveRouting({ ...current, preserve_native_fx });
 }
 
 export function airplayScalarForHwVol(pct: number, allowFull = false): number {

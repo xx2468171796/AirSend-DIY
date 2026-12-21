@@ -81,6 +81,9 @@ pub struct DiyRoutingConfig {
     pub system_device_id: Option<String>,
     /// Soundbar only, or PC speakers delayed to play in sync with the soundbar.
     pub local_output: LocalOutput,
+    /// When `true` in `Sync` mode, never mutes `FxSound` / native Windows enhancer (keeps 100% of FxSound's live tuning).
+    #[serde(default)]
+    pub preserve_native_fx: bool,
     /// How long PC speakers are delayed in `Sync` mode (`0..=2000` ms).
     pub sync_delay_ms: u32,
     /// Automatically adjust `sync_delay_ms` when AirPlay `latency_ms` changes.
@@ -127,6 +130,7 @@ impl Default for DiyRoutingConfig {
             ultra_low_local_buffer: true,
             system_device_id: None,
             local_output: LocalOutput::SoundbarOnly,
+            preserve_native_fx: false,
             sync_delay_ms: DEFAULT_SYNC_DELAY_MS,
             auto_sync_track: true,
             sync_offset_ms: DEFAULT_SYNC_OFFSET_MS,

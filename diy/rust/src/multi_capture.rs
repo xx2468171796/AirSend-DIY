@@ -26,6 +26,7 @@ static ACTIVE_FALLBACK_DEV: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 fn needs_leg_restart(old: &DiyRoutingConfig, next: &DiyRoutingConfig) -> bool {
     old.mode != next.mode
         || old.local_output != next.local_output
+        || old.preserve_native_fx != next.preserve_native_fx
         || old.selected_apps != next.selected_apps
         || old.excluded_apps != next.excluded_apps
         || old.ultra_low_local_buffer != next.ultra_low_local_buffer
@@ -232,14 +233,35 @@ fn run_single_leg(
         let journal = crate::session_mute::journal_path(&data_dir);
         crate::session_mute::restore_from_journal(&journal);
 
-        let topo = crate::pc_audio::resolve_sync_topology(device_id.as_deref(), &data_dir).ok();
+        let topo = crate::pc_audio::resolve_sync_topology(device_id.as_deref(), Some(&data_dir)).ok();
         let sync = cfg.local_output == LocalOutput::Sync;
+        let native_passthrough = sync && cfg.preserve_native_fx;
 
-        let _sync_guard = if sync {
+        let _sync_guard = if native_passthrough {
+            // Keep FxSound / Windows native audio path 100% untouched & unmuted so all FxSound effects work live!
+            if let Some(ref t) = topo {
+                crate::pc_audio::set_enhancer_bridge_mute(
+                    &t.physical_id,
+                    t.bridge_exe.as_deref(),
+                    false,
+                    &data_dir,
+                );
+                let _ = crate::pc_audio::set_mute(Some(&t.physical_id), false, &data_dir);
+            } else {
+                let _ = crate::pc_audio::set_mute(device_id.as_deref(), false, &data_dir);
+            }
+            crate::pc_audio::unmute_all_app_sessions();
+            None
+        } else if sync {
             if let Some(ref t) = topo {
                 let _ = crate::pc_audio::set_mute(Some(&t.physical_id), false, &data_dir);
                 if t.has_virtual_front {
-                    crate::pc_audio::set_enhancer_bridge_mute(&t.physical_id, true, &data_dir);
+                    crate::pc_audio::set_enhancer_bridge_mute(
+                        &t.physical_id,
+                        t.bridge_exe.as_deref(),
+                        true,
+                        &data_dir,
+                    );
                 }
             } else {
                 let _ = crate::pc_audio::set_mute(device_id.as_deref(), false, &data_dir);
@@ -249,7 +271,12 @@ fn run_single_leg(
             Some(crate::local_sync::start(fmt, cfg.sync_delay_ms, render_id))
         } else {
             if let Some(ref t) = topo {
-                crate::pc_audio::set_enhancer_bridge_mute(&t.physical_id, false, &data_dir);
+                crate::pc_audio::set_enhancer_bridge_mute(
+                    &t.physical_id,
+                    t.bridge_exe.as_deref(),
+                    false,
+                    &data_dir,
+                );
                 let _ = crate::pc_audio::set_mute(Some(&t.physical_id), true, &data_dir);
             } else {
                 let _ = crate::pc_audio::set_mute(device_id.as_deref(), true, &data_dir);
@@ -258,13 +285,31 @@ fn run_single_leg(
             None
         };
 
+        // When `preserve_native_fx` is enabled in `SystemAll` mode and an enhancer bridge (e.g. `fxsound.exe`)
+        // is active, capture post-FxSound audio directly from the enhancer process so Soundbar ALSO gets FxSound DSP!
+        if native_passthrough && cfg.mode == RoutingMode::SystemAll {
+            if let Some(bridge_exe) = topo.as_ref().and_then(|t| t.bridge_exe.clone()) {
+                let plan = crate::win_loopback::FilterPlan {
+                    mode: RoutingMode::SelectedApps,
+                    selected: vec![crate::settings::AppTarget::from_exe_or_path(&bridge_exe, None)],
+                    excluded: Vec::new(),
+                    exclude_self: true,
+                    mute_sessions: false,
+                    mute_journal: journal,
+                };
+                crate::win_loopback::run_filtered_loopback(fmt, plan, out_tx, leg_running, waiting);
+                return;
+            }
+        }
+
         let has_virtual_front = topo.as_ref().is_some_and(|t| t.has_virtual_front);
-        if cfg.mode != RoutingMode::SystemAll || (sync && !has_virtual_front) {
+        let using_local_sync = sync && !native_passthrough;
+        if cfg.mode != RoutingMode::SystemAll || (using_local_sync && !has_virtual_front) {
             let plan = crate::win_loopback::FilterPlan {
                 mode: cfg.mode,
                 selected: cfg.selected_apps,
                 excluded: cfg.excluded_apps,
-                exclude_self: sync && !has_virtual_front,
+                exclude_self: using_local_sync && !has_virtual_front,
                 mute_sessions: false,
                 mute_journal: journal,
             };

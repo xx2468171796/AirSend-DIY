@@ -44,7 +44,7 @@ pub fn register_ui_notifier(cb: UiEventCallback) {
     }
 }
 
-fn notify_ui(event: &str, payload: &Value) {
+pub fn emit_ui_event(event: &str, payload: &Value) {
     if let Some(slot) = UI_NOTIFY.get() {
         if let Ok(guard) = slot.lock() {
             if let Some(cb) = guard.as_ref() {
@@ -52,6 +52,10 @@ fn notify_ui(event: &str, payload: &Value) {
             }
         }
     }
+}
+
+fn notify_ui(event: &str, payload: &Value) {
+    emit_ui_event(event, payload);
 }
 
 pub fn start_server_once() {

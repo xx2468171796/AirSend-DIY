@@ -368,6 +368,7 @@ fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<TrayItems> {
                     let _ =
                         airsend_engine::stop_streaming(engine.clone(), engine.streaming()).await;
                     let _ = airsend_engine::disconnect_device(engine.connection()).await;
+                    airsend_diy::hooks::on_app_exit(); // DIY hook
                     app.exit(0);
                 });
             }
@@ -412,6 +413,7 @@ fn toggle_main_window(app: &tauri::AppHandle) {
 /// Si no se puede resolver, devolvemos None y los logs quedan solo en stdout.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if airsend_diy::hooks::maybe_run_watchdog_cli() { return; } // DIY hook
     // `_log_guard` debe vivir todo el programa para que el writer non-blocking
     // siga drenando logs al archivo. Lo "olvidamos" con un binding mut a static.
     let _log_guard = init_tracing();
