@@ -35,6 +35,7 @@ fn needs_leg_restart(old: &DiyRoutingConfig, next: &DiyRoutingConfig) -> bool {
 
 pub fn notify_routing_changed(new_cfg: DiyRoutingConfig) {
     crate::dsp_eq::update_live_eq(new_cfg.software_eq.clone());
+    crate::pc_dsp::update_live_pc_dsp(new_cfg.pc_eq_mode, new_cfg.pc_software_eq.clone());
     crate::speaker_channels::update_live_channels(new_cfg.speaker_channels.clone());
     crate::stream_quality::set_live_quality(new_cfg.stream_quality);
     #[cfg(windows)]
@@ -129,6 +130,7 @@ pub fn start_hot_switch_capture(
     let initial = crate::settings::load_config(&data_dir);
     crate::dsp_eq::set_soundbar_muted(false);
     crate::dsp_eq::update_live_eq(initial.software_eq.clone());
+    crate::pc_dsp::update_live_pc_dsp(initial.pc_eq_mode, initial.pc_software_eq.clone());
     crate::speaker_channels::update_live_channels(initial.speaker_channels.clone());
     crate::stream_quality::set_live_quality(initial.stream_quality);
     #[cfg(windows)]
@@ -345,6 +347,7 @@ fn run_system_loopback_leg(
 ) {
     waiting.store(false, Ordering::Relaxed);
     let mut eq = crate::dsp_eq::RealtimeEqProcessor::new(fmt.sample_rate);
+    let mut pc_eq = crate::pc_dsp::PcDacProcessor::new(fmt.sample_rate);
     let mut ch_proc = crate::speaker_channels::SpeakerChannelProcessor::new(fmt.sample_rate);
     let mut q_shaper = crate::stream_quality::StreamQualityShaper::new(fmt.sample_rate);
     match start_loopback_with_device(fmt, policy, capture_device_id) {
@@ -352,10 +355,11 @@ fn run_system_loopback_leg(
             while leg_running.load(Ordering::Relaxed) {
                 match inner_rx.recv_timeout(Duration::from_millis(40)) {
                     Ok(mut frame) => {
-                        eq.process_in_place(&mut frame.samples, frame.channels);
                         #[cfg(windows)]
                         {
-                            let (mut sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(frame.samples);
+                            let (mut sb_pcm, mut pc_pcm) = crate::auto_calibrate::route_chunk(frame.samples);
+                            eq.process_in_place(&mut sb_pcm, frame.channels);
+                            pc_eq.process_pc_pcm(&mut pc_pcm, frame.channels);
                             crate::local_sync::feed(&pc_pcm);
                             ch_proc.process_soundbar_pcm(&mut sb_pcm, frame.channels);
                             q_shaper.process_wireless_pcm(&mut sb_pcm, frame.channels);
@@ -363,6 +367,8 @@ fn run_system_loopback_leg(
                         }
                         #[cfg(not(windows))]
                         {
+                            let _ = &mut pc_eq;
+                            eq.process_in_place(&mut frame.samples, frame.channels);
                             ch_proc.process_soundbar_pcm(&mut frame.samples, frame.channels);
                             q_shaper.process_wireless_pcm(&mut frame.samples, frame.channels);
                         }

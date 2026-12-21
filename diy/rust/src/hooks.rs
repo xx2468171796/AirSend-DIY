@@ -67,6 +67,7 @@ pub fn activate(data_dir: Option<PathBuf>) {
     let dir = guard::data_dir();
     let cfg = settings::load_config(&dir);
     dsp_eq::update_live_eq(cfg.software_eq);
+    crate::pc_dsp::update_live_pc_dsp(cfg.pc_eq_mode, cfg.pc_software_eq);
     crate::speaker_channels::update_live_channels(cfg.speaker_channels);
     crate::stream_quality::set_live_quality(cfg.stream_quality);
     if std::env::var_os("AIRSEND_DISABLE_AI_API").is_none() {

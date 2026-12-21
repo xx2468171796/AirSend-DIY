@@ -192,6 +192,8 @@ export interface ReceiverVolumeItem {
   volume: number;
 }
 
+export type PcEqMode = "bypass_pc" | "shared" | "independent_pc";
+
 /** Matches Rust `settings::DiyRoutingConfig` */
 export interface DiyRoutingConfig {
   mode: RoutingMode;
@@ -208,6 +210,8 @@ export interface DiyRoutingConfig {
   calibration_mic_id?: string | null;
   saved_hw_volume?: number | null;
   allow_full_volume: boolean;
+  pc_eq_mode?: PcEqMode;
+  pc_software_eq?: SoftwareEqConfig;
   software_eq: SoftwareEqConfig;
   stream_quality: StreamQualityMode;
   speaker_channels: SpeakerChannelsConfig;

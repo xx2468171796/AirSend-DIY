@@ -22,7 +22,7 @@ import {
   useNotify,
   type Freshness,
 } from "@ankotti/admin-ui";
-import { SoundbarEqSection } from "./SoundbarEqSection";
+import { PcDacEqModePanel } from "./PcDacEqModePanel";
 import { SoundbarHardwareBlePanel } from "./SoundbarHardwareBlePanel";
 import { SoundbarVolumeSection } from "./SoundbarVolumeSection";
 import { SpeakerChannelsPanel } from "./SpeakerChannelsPanel";
@@ -79,6 +79,7 @@ export interface SoundbarPageProps {
   onSingleReceiverVolume: (ip: string, port: number, pct: number) => Promise<void>;
   onDisconnectReceiver: (ip: string, port: number) => Promise<void>;
   onApplyTuningPreset: (presetId: string) => Promise<void>;
+  onRoutingUpdated: (next: DiyRoutingConfig) => void;
   onCommand: (cmd: SoundbarCommandPayload) => Promise<SoundbarStatus>;
 }
 
@@ -209,10 +210,13 @@ export function SoundbarPage(props: SoundbarPageProps) {
             label: "8 大调音模式与均衡器",
             icon: <SlidersHorizontal />,
             content: (
-              <SoundbarEqSection
+              <PcDacEqModePanel
                 busy={busy}
+                pcAudio={props.pcAudio}
+                routing={props.routing}
                 softwareEq={props.softwareEq}
                 tuningPresets={props.tuningPresets}
+                onRoutingUpdated={props.onRoutingUpdated}
                 onSaveSoftwareEq={props.onSaveSoftwareEq}
                 onApplyTuningPreset={props.onApplyTuningPreset}
               />

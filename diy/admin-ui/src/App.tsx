@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { Activity, AudioLines, SlidersHorizontal, Speaker } from "lucide-react";
+import { Activity, AudioLines, Cloud, SlidersHorizontal, Speaker } from "lucide-react";
 import {
   AdminShell,
   AppearanceButton,
@@ -10,6 +10,7 @@ import {
   type WorkspaceItem,
 } from "@ankotti/admin-ui";
 import { AudioRoutingPage } from "./AudioRoutingPage";
+import { CloudProfilesPage } from "./CloudProfilesPage";
 import { DiagnosticsPage } from "./DiagnosticsPage";
 import { SoundbarPage } from "./SoundbarPage";
 import { SpeakersPage } from "./SpeakersPage";
@@ -76,6 +77,13 @@ export function App() {
         group: "音量与声学调音",
         badge: `${s.latencyMs}ms`,
         keywords: "QQ音乐 单独播放某个软件 微信 应用分流 混音 延迟 同时播放 声卡 WASAPI",
+      },
+      {
+        id: "cloud",
+        title: "云端与本地配置存档",
+        icon: Cloud,
+        group: "系统监控",
+        keywords: "堡垒机 登录 云端 存储 备份 恢复 存档 配置 预设 JSON QCC3095",
       },
       {
         id: "diagnostics",
@@ -219,6 +227,7 @@ export function App() {
           onSingleReceiverVolume={s.handleSingleReceiverVolume}
           onDisconnectReceiver={s.handleDisconnectReceiver}
           onApplyTuningPreset={s.handleApplyTuningPreset}
+          onRoutingUpdated={s.setRouting}
           onCommand={s.handleSoundbarCmd}
         />
       ),
@@ -262,6 +271,20 @@ export function App() {
             s.setLocalBuffer(enabled);
             await s.handleSaveRouting({ ...s.routing, ultra_low_local_buffer: enabled });
             notify(`24ms 本地超低延迟微缓冲已${enabled ? "开启" : "关闭"}`);
+          }}
+        />
+      ),
+    },
+    cloud: {
+      id: "cloud",
+      title: "云端与本地配置存档",
+      icon: Cloud,
+      content: (
+        <CloudProfilesPage
+          onProfileApplied={async () => {
+            const st = await backend.getDiyState();
+            s.setRouting(st.config);
+            await s.refreshSoundbar();
           }}
         />
       ),

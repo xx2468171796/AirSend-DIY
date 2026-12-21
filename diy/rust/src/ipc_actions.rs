@@ -239,6 +239,102 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
             multi_capture::notify_routing_changed(saved.clone());
             Ok(json!({ "config": saved }))
         }
+        "set_pc_eq" => {
+            let raw = payload.ok_or_else(|| "missing set_pc_eq payload".to_string())?;
+            let mut cfg = settings::load_config(&dir);
+            if let Some(m_val) = raw.get("pc_eq_mode") {
+                cfg.pc_eq_mode = serde_json::from_value(m_val.clone())
+                    .map_err(|e| format!("invalid pc_eq_mode: {e}"))?;
+            }
+            if let Some(eq_val) = raw.get("pc_software_eq") {
+                cfg.pc_software_eq = serde_json::from_value(eq_val.clone())
+                    .map_err(|e| format!("invalid pc_software_eq: {e}"))?;
+            }
+            if let Some(preset_id) = raw.get("preset").and_then(Value::as_str) {
+                if let Some(found) = dsp_eq::tuning_presets().into_iter().find(|p| p.id == preset_id) {
+                    let bal = cfg.pc_software_eq.balance;
+                    cfg.pc_software_eq = SoftwareEqConfig {
+                        enabled: true,
+                        preset: found.id.into(),
+                        preamp_db: found.preamp_db,
+                        bands_db: found.bands_db,
+                        bands_10_db: found.bands_10_db,
+                        bass_db: found.bass_db,
+                        treble_db: found.treble_db,
+                        balance: bal,
+                        stereo_width: found.stereo_width,
+                        loudness: found.loudness,
+                        subsonic_filter: found.subsonic_filter,
+                        dialog_clarity: found.dialog_clarity,
+                        warmth: found.warmth,
+                        night_drc: found.night_drc,
+                    };
+                }
+            }
+            let saved = settings::save_config(&dir, cfg)?;
+            multi_capture::notify_routing_changed(saved.clone());
+            Ok(json!({ "config": saved }))
+        }
+        "profiles_overview" => {
+            let ov = crate::cloud_profiles::get_overview(&dir);
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "profile_save_local" => {
+            let raw = payload.ok_or_else(|| "missing profile_save_local payload".to_string())?;
+            let name = raw.get("name").and_then(Value::as_str).unwrap_or("");
+            let note = raw.get("note").and_then(Value::as_str).unwrap_or("");
+            let ow = raw.get("overwrite_id").and_then(Value::as_str);
+            let ov = crate::cloud_profiles::save_local_profile(&dir, name, note, ow)?;
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "profile_apply" => {
+            let id = payload
+                .as_ref()
+                .and_then(|v| v.get("id"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing profile id".to_string())?;
+            let ov = crate::cloud_profiles::apply_profile_by_id(&dir, id)?;
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "profile_delete" => {
+            let raw = payload.ok_or_else(|| "missing profile_delete payload".to_string())?;
+            let id = raw.get("id").and_then(Value::as_str).ok_or_else(|| "missing id".to_string())?;
+            let also_cloud = raw.get("also_cloud").and_then(Value::as_bool).unwrap_or(true);
+            let ov = crate::cloud_profiles::delete_profile_by_id(&dir, id, also_cloud)?;
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "profile_export_json" => {
+            let id = payload.as_ref().and_then(|v| v.get("id")).and_then(Value::as_str);
+            let raw_json = crate::cloud_profiles::export_profile_json(&dir, id)?;
+            Ok(json!({ "json": raw_json }))
+        }
+        "profile_import_json" => {
+            let raw = payload.ok_or_else(|| "missing profile_import_json payload".to_string())?;
+            let text = raw.get("json").and_then(Value::as_str).ok_or_else(|| "missing json".to_string())?;
+            let apply_now = raw.get("apply_now").and_then(Value::as_bool).unwrap_or(true);
+            let ov = crate::cloud_profiles::import_profile_json(&dir, text, apply_now)?;
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "baolei_login_start" => {
+            let hub = payload.as_ref().and_then(|v| v.get("hub_url")).and_then(Value::as_str);
+            crate::cloud_profiles::start_baolei_login(hub, crate::ai_api::current_port())
+        }
+        "baolei_logout" => {
+            let ov = crate::cloud_profiles::logout_baolei(&dir)?;
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "baolei_sync" => {
+            let ov = crate::cloud_profiles::cloud_sync_bidirectional(&dir)?;
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
+        "baolei_push_current" => {
+            let raw = payload.ok_or_else(|| "missing baolei_push_current payload".to_string())?;
+            let name = raw.get("name").and_then(Value::as_str).unwrap_or("");
+            let note = raw.get("note").and_then(Value::as_str).unwrap_or("");
+            let ow = raw.get("overwrite_id").and_then(Value::as_str);
+            let ov = crate::cloud_profiles::cloud_push_current(&dir, name, note, ow)?;
+            serde_json::to_value(ov).map_err(|e| e.to_string())
+        }
         "set_speaker_channels" => {
             let raw = payload.ok_or_else(|| "missing speaker_channels payload".to_string())?;
             let ch_cfg: SpeakerChannelsConfig = serde_json::from_value(raw)

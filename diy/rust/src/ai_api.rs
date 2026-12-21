@@ -353,6 +353,32 @@ fn handle_client(mut stream: TcpStream) -> std::io::Result<()> {
     let body_end = (h_end + content_len).min(total);
     let body_str = String::from_utf8_lossy(&buf[h_end..body_end]);
 
+    if method == "GET" && path.starts_with("/oidc/callback") {
+        let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let (status, html) = match crate::cloud_profiles::handle_oidc_callback(&guard::data_dir(), query) {
+            Ok(user_name) => (
+                200,
+                format!(
+                    "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>堡垒机登录成功</title></head><body style=\"font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"background:#1e293b;padding:32px 40px;border-radius:16px;border:1px solid #334155;max-width:460px;text-align:center\"><h2 style=\"margin:0 0 12px;color:#38bdf8\">堡垒机账号登录成功</h2><p style=\"margin:0 0 8px;font-size:15px\">欢迎回来，<b>{user_name}</b>！</p><p style=\"margin:0;color:#94a3b8;font-size:13px\">云端声学配置存档已自动同步至 AirSend-DIY，您可以直接关闭此网页返回桌面端。</p></div><script>setTimeout(()=>window.close(),1800);</script></body></html>"
+                ),
+            ),
+            Err(err) => (
+                400,
+                format!(
+                    "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>登录未完成</title></head><body style=\"font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0\"><div style=\"background:#1e293b;padding:32px 40px;border-radius:16px;border:1px solid #7f1d1d;max-width:460px;text-align:center\"><h2 style=\"margin:0 0 12px;color:#f87171\">堡垒机登录未完成</h2><p style=\"margin:0;color:#cbd5e1;font-size:14px\">{err}</p></div></body></html>"
+                ),
+            ),
+        };
+        let reason = if status == 200 { "OK" } else { "Bad Request" };
+        let hdr = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            html.len()
+        );
+        stream.write_all(hdr.as_bytes())?;
+        stream.write_all(html.as_bytes())?;
+        return Ok(());
+    }
+
     let (status, json_body) = route_request(method, path, &body_str);
     let payload = serde_json::to_vec_pretty(&json_body).unwrap_or_else(|_| b"{}".to_vec());
     let reason = match status {

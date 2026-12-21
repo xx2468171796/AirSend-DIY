@@ -1,12 +1,5 @@
-//! Real-time 64-bit studio DSP mastering & fine-tuning engine (`dsp_eq.rs`).
-//!
-//! Upgraded for precision human & AI acoustic tuning:
-//! - 10-Band ISO Octave Parametric Equalizer (`31 / 62 / 125 / 250 / 500 / 1k / 2k / 4k / 8k / 16k Hz`,
-//!   `-15.0 .. +15.0 dB` in **`0.1 dB` precision**!) with backward-compatible 5-band sync.
-//! - Dedicated Sub-Bass Punch (`85 Hz`) & Air Brilliance (`6.5 kHz`) shelves.
-//! - Pro Acoustic Shapers: `28 Hz` Subsonic Anti-Boom High-Pass Filter, Vocal/Dialog Clarity (`0..100%`),
-//!   Analog Tube Warmth Harmonic Exciter (`0..100%`), Smart Night DRC Leveler (`0..100%`), M/S Width (`50..200%`).
-//! - Feeds `dsp_telemetry` 10-band real-time spectrum & limiter monitor for closed-loop AI tuning.
+//! Real-time 64-bit 14-stage studio DSP mastering & 10-band 0.1 dB EQ engine (`dsp_eq.rs`).
+//! Supports Subsonic 28Hz HPF, 85Hz Bass, 6.5kHz Air, Vocal Clarity, <1.6kHz Warmth, Night DRC & M/S Width.
 
 use crate::dsp_telemetry::{RealtimeSpectrumMeter, ISO_10_FREQS_HZ};
 use serde::{Deserialize, Serialize};
@@ -173,6 +166,10 @@ pub fn current_live_eq() -> SoftwareEqConfig {
     slot.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
+pub fn current_eq_epoch() -> u64 {
+    EQ_EPOCH.load(Ordering::Relaxed)
+}
+
 #[derive(Clone, Copy)]
 struct Biquad {
     b0: f64,
@@ -289,6 +286,7 @@ fn soft_limit_i16(x: f64) -> i16 {
 pub struct RealtimeEqProcessor {
     seen_epoch: u64,
     sample_rate: u32,
+    standalone: bool,
     bypass: bool,
     preamp_lin: f64,
     width_factor: f64,
@@ -305,10 +303,18 @@ pub struct RealtimeEqProcessor {
 
 impl RealtimeEqProcessor {
     pub fn new(sample_rate: u32) -> Self {
+        let mut p = Self::new_standalone(sample_rate);
+        p.standalone = false;
+        p.refresh_if_needed();
+        p
+    }
+
+    pub fn new_standalone(sample_rate: u32) -> Self {
         let sr = sample_rate.max(8000);
-        let mut p = Self {
+        Self {
             seen_epoch: 0,
             sample_rate: sr,
+            standalone: true,
             bypass: true,
             preamp_lin: 1.0,
             width_factor: 1.0,
@@ -321,9 +327,7 @@ impl RealtimeEqProcessor {
             drc_env: 0.08,
             stages: [Biquad::default(); 14],
             meter: RealtimeSpectrumMeter::new(sr),
-        };
-        p.refresh_if_needed();
-        p
+        }
     }
 
     fn refresh_if_needed(&mut self) {
@@ -371,16 +375,20 @@ impl RealtimeEqProcessor {
     }
 
     pub fn process_in_place(&mut self, samples: &mut [i16], channels: u16) {
-        self.refresh_if_needed();
-        if SOUNDBAR_SOFT_MUTE.load(Ordering::Relaxed) {
-            samples.fill(0);
-            return;
+        if !self.standalone {
+            self.refresh_if_needed();
+            if SOUNDBAR_SOFT_MUTE.load(Ordering::Relaxed) {
+                samples.fill(0);
+                return;
+            }
         }
         if channels != 2 {
             return;
         }
         if self.bypass {
-            self.meter.observe_stereo(samples, 0.0, 0.0);
+            if !self.standalone {
+                self.meter.observe_stereo(samples, 0.0, 0.0);
+            }
             return;
         }
         let pre = self.preamp_lin;
@@ -438,7 +446,9 @@ impl RealtimeEqProcessor {
             frame[0] = soft_limit_i16(out_l);
             frame[1] = soft_limit_i16(out_r);
         }
-        self.meter.observe_stereo(samples, max_pre_abs, last_drc_db);
+        if !self.standalone {
+            self.meter.observe_stereo(samples, max_pre_abs, last_drc_db);
+        }
     }
 }
 

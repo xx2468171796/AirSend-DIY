@@ -13,6 +13,8 @@ audio-capture = { path = "../../crates/audio-capture" }
 ap2rs-audio = { package = "airplay-audio", path = "../../vendor/airplay2-rs/crates/airplay-audio" }
 ap2rs-core = { package = "airplay-core", path = "../../vendor/airplay2-rs/crates/airplay-core" }
 crossbeam-channel = "0.5"
+base64 = "0.22"
+sha2 = "0.10"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
@@ -24,6 +26,9 @@ windows = { version = "0.57", features = [
     "Foundation",
     "Foundation_Collections",
     "Storage_Streams",
+    "Security_Cryptography",
+    "Web_Http",
+    "Web_Http_Headers",
     "Devices_Bluetooth",
     "Devices_Bluetooth_Advertisement",
     "Devices_Bluetooth_GenericAttributeProfile",

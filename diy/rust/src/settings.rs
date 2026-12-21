@@ -100,8 +100,14 @@ pub struct DiyRoutingConfig {
     pub saved_hw_volume: Option<i32>,
     /// Allow adjusting soundbar volume above the default 60% safety cap up to 100%.
     pub allow_full_volume: bool,
-    /// Real-time 5-band digital equalizer & preamp settings.
+    /// Real-time 10-band digital equalizer & preamp settings for the wireless soundbar.
     pub software_eq: crate::dsp_eq::SoftwareEqConfig,
+    /// How the PC local DAC (e.g. `QCC3095-HIFI Audio`) is tuned during Sync playback (`bypass_pc` / `shared` / `independent_pc`).
+    #[serde(default)]
+    pub pc_eq_mode: crate::pc_dsp::PcEqMode,
+    /// Dedicated independent 10-band digital equalizer specifically for the PC local DAC (`QCC3095-HIFI Audio`).
+    #[serde(default)]
+    pub pc_software_eq: crate::dsp_eq::SoftwareEqConfig,
     /// Wireless ALAC audio quality & weak-Wi-Fi packet-size adaptive tier.
     #[serde(default)]
     pub stream_quality: crate::stream_quality::StreamQualityMode,
@@ -139,6 +145,8 @@ impl Default for DiyRoutingConfig {
             saved_hw_volume: Some(20),
             allow_full_volume: false,
             software_eq: crate::dsp_eq::SoftwareEqConfig::default(),
+            pc_eq_mode: crate::pc_dsp::PcEqMode::BypassPc,
+            pc_software_eq: crate::dsp_eq::SoftwareEqConfig::default(),
             stream_quality: crate::stream_quality::StreamQualityMode::Lossless,
             speaker_channels: crate::speaker_channels::SpeakerChannelsConfig::default(),
         }
@@ -157,6 +165,7 @@ impl DiyRoutingConfig {
         let cap = if self.allow_full_volume { 100 } else { 60 };
         self.saved_hw_volume = Some(self.saved_hw_volume.unwrap_or(20).clamp(0, cap));
         self.software_eq = self.software_eq.normalized();
+        self.pc_software_eq = self.pc_software_eq.normalized();
         self.speaker_channels = self.speaker_channels.normalized();
         self
     }

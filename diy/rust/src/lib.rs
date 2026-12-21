@@ -2,6 +2,8 @@ pub mod ai_api;
 pub mod audio_watchdog;
 #[cfg(windows)]
 pub mod auto_calibrate;
+pub mod baolei_http;
+pub mod cloud_profiles;
 pub mod dsp_eq;
 pub mod dsp_presets;
 pub mod dsp_telemetry;
@@ -14,6 +16,7 @@ pub mod local_sync;
 pub mod multi_capture;
 #[cfg(windows)]
 pub mod pc_audio;
+pub mod pc_dsp;
 #[cfg(windows)]
 pub mod pc_topology;
 #[cfg(windows)]

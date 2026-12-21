@@ -254,6 +254,7 @@ fn spawn_background_scanner(
 
 struct LoopbackDspChain {
     eq: crate::dsp_eq::RealtimeEqProcessor,
+    pc_eq: crate::pc_dsp::PcDacProcessor,
     channels: crate::speaker_channels::SpeakerChannelProcessor,
     quality: crate::stream_quality::StreamQualityShaper,
 }
@@ -262,6 +263,7 @@ impl LoopbackDspChain {
     fn new(sample_rate: u32) -> Self {
         Self {
             eq: crate::dsp_eq::RealtimeEqProcessor::new(sample_rate),
+            pc_eq: crate::pc_dsp::PcDacProcessor::new(sample_rate),
             channels: crate::speaker_channels::SpeakerChannelProcessor::new(sample_rate),
             quality: crate::stream_quality::StreamQualityShaper::new(sample_rate),
         }
@@ -270,12 +272,13 @@ impl LoopbackDspChain {
 
 fn send_chunk(
     sender: &CaptureSender,
-    mut pcm: Vec<i16>,
+    pcm: Vec<i16>,
     fmt: CaptureFormat,
     dsp: &mut LoopbackDspChain,
 ) -> bool {
-    dsp.eq.process_in_place(&mut pcm, fmt.channels);
-    let (mut sb_pcm, pc_pcm) = crate::auto_calibrate::route_chunk(pcm);
+    let (mut sb_pcm, mut pc_pcm) = crate::auto_calibrate::route_chunk(pcm);
+    dsp.eq.process_in_place(&mut sb_pcm, fmt.channels);
+    dsp.pc_eq.process_pc_pcm(&mut pc_pcm, fmt.channels);
     crate::local_sync::feed(&pc_pcm);
     dsp.channels.process_soundbar_pcm(&mut sb_pcm, fmt.channels);
     dsp.quality.process_wireless_pcm(&mut sb_pcm, fmt.channels);
