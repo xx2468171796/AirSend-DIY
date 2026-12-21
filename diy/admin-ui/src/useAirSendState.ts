@@ -199,7 +199,7 @@ export function useAirSendState() {
             try {
               setBusyDeviceId(found.id);
               // 回音壁可直控时由后端按机身音量（默认 25）换算无线音量，这里只给兜底值
-              const useVol = Math.min(0.6, prefs?.volume ?? 0.45);
+              const useVol = Math.min(0.6, prefs?.volume ?? 0.25);
               const started = await backend.startStreaming({
                 deviceId: route.id,
                 ip: last.ip,
@@ -237,7 +237,7 @@ export function useAirSendState() {
       const sb = await refreshSoundbar(ip).catch(() => undefined);
       const prefs = await backend.getReceiverPreferences(device.id).catch(() => null);
       const useLat = prefs?.latency_ms ?? latencyMs;
-      const useVol = sb?.reachable ? 0.45 : (prefs?.volume ?? fallbackVolumePct / 100);
+      const useVol = sb?.reachable ? 0.25 : (prefs?.volume ?? fallbackVolumePct / 100);
       const route = routesFor(discoveredRef.current, device)[0] ?? device;
 
       await backend.startStreaming({
