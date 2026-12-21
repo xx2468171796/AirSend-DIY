@@ -40,3 +40,5 @@ settings-before-*.json
 confirmed-*-settings.json
 SHA256SUMS.local
 /release/
+diy/admin-ui/.npmrc
+diy/admin-ui/package-lock.json
