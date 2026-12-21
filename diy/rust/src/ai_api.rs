@@ -192,6 +192,7 @@ pub fn apply_partial_channels(patch: &Value) -> Result<Value, String> {
     if let Some(v) = patch.get("surround_pct").and_then(Value::as_i64) { ch.surround_pct = v as i32; }
     if let Some(v) = patch.get("surround_muted").and_then(Value::as_bool) { ch.surround_muted = v; }
     if let Some(v) = patch.get("crossover_hz").and_then(Value::as_i64) { ch.crossover_hz = v as i32; }
+    if let Some(v) = patch.get("surround_deharsh").and_then(Value::as_i64) { ch.surround_deharsh = v as i32; }
 
     cfg.speaker_channels = ch;
     let saved = settings::save_config(&dir, cfg)?;

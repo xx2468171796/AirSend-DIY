@@ -23,9 +23,10 @@ export const DEFAULT_SPEAKER_CHANNELS: SpeakerChannelsConfig = {
   front_right_muted: false,
   subwoofer_pct: 100,
   subwoofer_muted: false,
-  surround_pct: 100,
+  surround_pct: 80,
   surround_muted: false,
   crossover_hz: 120,
+  surround_deharsh: 55,
 };
 
 export const DEFAULT_ROUTING: DiyRoutingConfig = {

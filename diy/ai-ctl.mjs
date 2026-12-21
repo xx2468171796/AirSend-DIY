@@ -116,6 +116,7 @@ async function main() {
       else if (k === "sub" || k === "subwoofer") patch.subwoofer_pct = Number(v);
       else if (k === "surround" || k === "sur") patch.surround_pct = Number(v);
       else if (k === "xover" || k === "crossover_hz") patch.crossover_hz = Number(v);
+      else if (k === "deharsh" || k === "surround_deharsh") patch.surround_deharsh = Number(v);
       else if (k === "sub_mute") patch.subwoofer_muted = parseBool(v);
       else if (k === "sur_mute") patch.surround_muted = parseBool(v);
     }

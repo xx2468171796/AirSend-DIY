@@ -24,6 +24,10 @@ fn default_xover() -> i32 {
     120
 }
 
+fn default_deharsh() -> i32 {
+    55
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeakerChannelsConfig {
@@ -45,6 +49,11 @@ pub struct SpeakerChannelsConfig {
     /// Adjustable Linkwitz-Riley LR4 wireless subwoofer crossover (`60 ..= 180 Hz`, default `120 Hz`).
     #[serde(default = "default_xover")]
     pub crossover_hz: i32,
+    /// Rear-surround Side-channel high-frequency sizzle/harshness filter (`0 ..= 100 %`, default `55 %`).
+    /// Smoothly rolls off `>3.5kHz..12kHz` cymbal/guitar fizz ONLY in the anti-phase Side signal sent
+    /// to Q95K's rear surround speakers while keeping Front Center/L/R Mid vocals 100% crisp!
+    #[serde(default = "default_deharsh")]
+    pub surround_deharsh: i32,
 }
 
 impl Default for SpeakerChannelsConfig {
@@ -58,9 +67,10 @@ impl Default for SpeakerChannelsConfig {
             front_right_muted: false,
             subwoofer_pct: 100,
             subwoofer_muted: false,
-            surround_pct: 100,
+            surround_pct: 80,
             surround_muted: false,
             crossover_hz: 120,
+            surround_deharsh: 55,
         }
     }
 }
@@ -73,6 +83,7 @@ impl SpeakerChannelsConfig {
         self.subwoofer_pct = self.subwoofer_pct.clamp(0, 180);
         self.surround_pct = self.surround_pct.clamp(0, 180);
         self.crossover_hz = self.crossover_hz.clamp(60, 180);
+        self.surround_deharsh = self.surround_deharsh.clamp(0, 100);
         self
     }
 
@@ -87,6 +98,7 @@ impl SpeakerChannelsConfig {
             && self.front_right_pct == 100
             && self.subwoofer_pct == 100
             && self.surround_pct == 100
+            && self.surround_deharsh == 0
     }
 }
 
@@ -222,7 +234,9 @@ pub struct SpeakerChannelProcessor {
     seen_epoch: u64,
     sample_rate: u32,
     last_xover_hz: i32,
+    last_deharsh: i32,
     bypass: bool,
+    deharsh_active: bool,
     alpha_vocal_hi: f64,
     g_fl: f64,
     g_c: f64,
@@ -233,6 +247,7 @@ pub struct SpeakerChannelProcessor {
     lp_r: [Lr2Section; 2],
     hp_l: [Lr2Section; 2],
     hp_r: [Lr2Section; 2],
+    side_lpf: Lr2Section,
     voc_m1: f64,
 }
 
@@ -246,7 +261,9 @@ impl SpeakerChannelProcessor {
             seen_epoch: 0,
             sample_rate: sr,
             last_xover_hz: 120,
+            last_deharsh: -1,
             bypass: true,
+            deharsh_active: false,
             alpha_vocal_hi,
             g_fl: 1.0,
             g_c: 1.0,
@@ -257,6 +274,7 @@ impl SpeakerChannelProcessor {
             lp_r: [Lr2Section::lowpass(fs, xover_hz); 2],
             hp_l: [Lr2Section::highpass(fs, xover_hz); 2],
             hp_r: [Lr2Section::highpass(fs, xover_hz); 2],
+            side_lpf: Lr2Section::lowpass(fs, 4500.0),
             voc_m1: 0.0,
         };
         p.refresh();
@@ -271,9 +289,9 @@ impl SpeakerChannelProcessor {
         self.seen_epoch = ep;
         let c = current_live_channels();
         self.bypass = c.is_bypass();
+        let fs = f64::from(self.sample_rate);
         if c.crossover_hz != self.last_xover_hz {
             self.last_xover_hz = c.crossover_hz;
-            let fs = f64::from(self.sample_rate);
             let hz = f64::from(c.crossover_hz.clamp(60, 180));
             for i in 0..2 {
                 let lp_c = Lr2Section::lowpass(fs, hz);
@@ -283,6 +301,15 @@ impl SpeakerChannelProcessor {
                 self.hp_l[i] = Lr2Section { z1: self.hp_l[i].z1, z2: self.hp_l[i].z2, ..hp_c };
                 self.hp_r[i] = Lr2Section { z1: self.hp_r[i].z1, z2: self.hp_r[i].z2, ..hp_c };
             }
+        }
+        if c.surround_deharsh != self.last_deharsh {
+            self.last_deharsh = c.surround_deharsh;
+            self.deharsh_active = c.surround_deharsh > 0;
+            // 0% => bypass, 20% => 9.5kHz, 55% (default) => 4.2kHz, 85% => 2.5kHz, 100% => 1.9kHz
+            let norm = f64::from(c.surround_deharsh.clamp(0, 100)) / 100.0;
+            let cutoff = (14_000.0 * (1.9 / 14.0_f64).powf(norm)).clamp(1900.0, 14_000.0);
+            let coef = Lr2Section::lowpass(fs, cutoff);
+            self.side_lpf = Lr2Section { z1: self.side_lpf.z1, z2: self.side_lpf.z2, ..coef };
         }
         self.g_fl = if c.front_left_muted { 0.0 } else { f64::from(c.front_left_pct) / 100.0 };
         self.g_c = if c.center_muted { 0.0 } else { f64::from(c.center_pct) / 100.0 };
@@ -325,7 +352,13 @@ impl SpeakerChannelProcessor {
 
             // 2. Decompose >120 Hz satellite signal into Mid (Center) and Side (Wireless Rear Surrounds)
             let mid = 0.5 * (sat_l + sat_r);
-            let side = 0.5 * (sat_l - sat_r);
+            let raw_side = 0.5 * (sat_l - sat_r);
+            // Filter out >3.5..10kHz instrument fizz/sizzle ONLY from the Side channel sent to rear surrounds!
+            let side = if self.deharsh_active {
+                self.side_lpf.step(raw_side)
+            } else {
+                raw_side
+            };
             self.voc_m1 += self.alpha_vocal_hi * (mid - self.voc_m1);
             let center_band = self.voc_m1;
             let upper_mid = mid - center_band;
@@ -346,8 +379,11 @@ impl SpeakerChannelProcessor {
 mod tests {
     use super::*;
 
+    static TEST_CH_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn muting_subwoofer_removes_60hz_while_preserving_1khz_vocals() {
+        let _guard = TEST_CH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut p = SpeakerChannelProcessor::new(44_100);
         update_live_channels(SpeakerChannelsConfig {
             subwoofer_muted: true,
@@ -368,6 +404,32 @@ mod tests {
         let vocal_tail_max = vocal[4000..].iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
         assert!(bass_tail_max < 4500, "55Hz sub band must be strongly attenuated: {bass_tail_max}");
         assert!(vocal_tail_max > 11_000, "1.2kHz vocal band must remain intact: {vocal_tail_max}");
+        update_live_channels(SpeakerChannelsConfig::default());
+    }
+
+    #[test]
+    fn surround_deharsh_attenuates_8khz_rear_sizzle_without_dulling_front_vocals() {
+        let _guard = TEST_CH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = SpeakerChannelProcessor::new(44_100);
+        update_live_channels(SpeakerChannelsConfig {
+            surround_pct: 100,
+            surround_deharsh: 70,
+            ..SpeakerChannelsConfig::default()
+        });
+        let mut rear_sizzle = Vec::with_capacity(4410 * 2);
+        let mut front_air = Vec::with_capacity(4410 * 2);
+        for i in 0..4410 {
+            let t = i as f64 / 44_100.0;
+            let hi = (14_000.0 * (2.0 * PI * 8500.0 * t).sin()) as i16;
+            rear_sizzle.extend_from_slice(&[hi, -hi]);
+            front_air.extend_from_slice(&[hi, hi]);
+        }
+        p.process_soundbar_pcm(&mut rear_sizzle, 2);
+        p.process_soundbar_pcm(&mut front_air, 2);
+        let rear_tail = rear_sizzle[4000..].iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        let front_tail = front_air[4000..].iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(rear_tail < 3500, "8.5kHz anti-phase rear sizzle must be heavily attenuated: {rear_tail}");
+        assert!(front_tail > 12_500, "8.5kHz in-phase front vocal air must remain crisp: {front_tail}");
         update_live_channels(SpeakerChannelsConfig::default());
     }
 }

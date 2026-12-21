@@ -182,6 +182,7 @@ export interface SpeakerChannelsConfig {
   surround_pct: number;
   surround_muted: boolean;
   crossover_hz?: number;
+  surround_deharsh?: number;
 }
 
 export interface ReceiverVolumeItem {

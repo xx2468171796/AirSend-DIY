@@ -295,6 +295,8 @@ pub struct RealtimeEqProcessor {
     gain_l: f64,
     gain_r: f64,
     warmth_drive: f64,
+    warm_lp_l: f64,
+    warm_lp_r: f64,
     drc_amount: f64,
     drc_env: f64,
     stages: [Biquad; 14], // [0]=28Hz HP, [1..=10]=10-Band ISO EQ, [11]=85Hz Bass, [12]=6.5k Treble, [13]=2.3k Dialog
@@ -313,6 +315,8 @@ impl RealtimeEqProcessor {
             gain_l: 1.0,
             gain_r: 1.0,
             warmth_drive: 0.0,
+            warm_lp_l: 0.0,
+            warm_lp_r: 0.0,
             drc_amount: 0.0,
             drc_env: 0.08,
             stages: [Biquad::default(); 14],
@@ -395,16 +399,16 @@ impl RealtimeEqProcessor {
                 (l, r) = stage.process_stereo(l, r);
             }
             if drive > 0.01 {
-                // Subtle asymmetric tube-style 2nd-harmonic warmth saturation
+                // Band-limited low-mid tube warmth (<1.6kHz ONLY) so it NEVER adds high-frequency 'bzzz' fizz!
+                self.warm_lp_l += 0.18 * (l - self.warm_lp_l);
+                self.warm_lp_r += 0.18 * (r - self.warm_lp_r);
+                let hi_l = l - self.warm_lp_l;
+                let hi_r = r - self.warm_lp_r;
                 let k = 1.0 + 0.55 * drive;
                 let inv = 1.0 / k.tanh();
-                let nl = |x: f64| {
-                    let n = (x / 32768.0).clamp(-1.4, 1.4);
-                    let asym = n + 0.08 * drive * n * n;
-                    ((asym * k).tanh() * inv - (0.08 * drive * 0.15)) * 32768.0
-                };
-                l = (1.0 - 0.45 * drive) * l + (0.45 * drive) * nl(l);
-                r = (1.0 - 0.45 * drive) * r + (0.45 * drive) * nl(r);
+                let sat = |x: f64| ((x / 32768.0 * k).tanh() * inv) * 32768.0;
+                l = sat(self.warm_lp_l) + hi_l;
+                r = sat(self.warm_lp_r) + hi_r;
             }
             if drc > 0.01 {
                 let inst = (l.abs().max(r.abs()) / 32768.0).max(1e-4);

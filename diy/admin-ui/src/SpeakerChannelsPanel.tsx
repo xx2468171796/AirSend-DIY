@@ -269,7 +269,6 @@ export function SpeakerChannelsPanel(props: {
             label={`无线低音炮 LR4 分频点 (${draft.crossover_hz ?? 120} Hz · 60–180 Hz 可调)`}
             htmlFor="ch-sub-xover"
             hint="低于该频率交由无线低音炮负责，高于该频率交由条形主音箱与无线后环绕负责（Q95K 客厅推荐 105–125 Hz）"
-            full
           >
             <Slider
               id="ch-sub-xover"
@@ -282,6 +281,25 @@ export function SpeakerChannelsPanel(props: {
               value={draft.crossover_hz ?? 120}
               onChange={(v) => liveDragChannel({ crossover_hz: v })}
               onCommit={(v) => commitChannel({ crossover_hz: v })}
+            />
+          </FormField>
+
+          <FormField
+            label={`后置环绕高频滋滋声消噪柔化 (${draft.surround_deharsh ?? 55}% · 仅滤除后置高频毛刺)`}
+            htmlFor="ch-sur-deharsh"
+            hint="专门滤除送往后置环绕音箱 (Side 差信号) 的镲片/电吉他高频滋滋声，前方条形主音箱人声 100% 保持清澈通透！"
+          >
+            <Slider
+              id="ch-sur-deharsh"
+              label="后置环绕高频消噪柔化"
+              min={0}
+              max={100}
+              step={5}
+              unit="%"
+              withInput
+              value={draft.surround_deharsh ?? 55}
+              onChange={(v) => liveDragChannel({ surround_deharsh: v })}
+              onCommit={(v) => commitChannel({ surround_deharsh: v })}
             />
           </FormField>
 
