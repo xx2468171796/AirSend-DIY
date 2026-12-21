@@ -120,6 +120,7 @@ export function useAirSendState() {
       }
     };
     void poll();
+    // admin-ui-audit-ignore short-poll: 回音壁音量可被手机和机身按键即时改变，需秒级同步显示。
     const timer = window.setInterval(() => void poll(), 1000);
     return () => {
       cancelled = true;
