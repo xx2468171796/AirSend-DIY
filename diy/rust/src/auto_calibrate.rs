@@ -107,7 +107,7 @@ pub fn estimate_hardware_sync_delay(airplay_latency_ms: u32, pc_endpoint_name: &
     let pc_est_ms = if is_bt_or_wireless { 140.0 } else { 38.0 };
     // AirPlay render delay + ~45 ms sender/ALAC queue
     let sb_est_ms = f64::from(airplay_latency_ms) + 45.0;
-    let delay = (sb_est_ms - pc_est_ms).round().clamp(0.0, 1200.0) as u32;
+    let delay = (sb_est_ms - pc_est_ms).round().clamp(0.0, 2000.0) as u32;
     let offset = delay as i32 - airplay_latency_ms as i32;
     (delay, offset, pc_est_ms, sb_est_ms)
 }
@@ -299,7 +299,7 @@ fn capture_mic_run(
         }
 
         let t0 = Instant::now();
-        let mut recorded: Vec<f32> = Vec::with_capacity(FS * 3);
+        let mut recorded: Vec<f32> = Vec::with_capacity(FS * 5);
         let t_pc_trigger = Instant::now();
         *probe_lock().lock().unwrap() = ProbeStage::EmitPc { cursor: 0, emitted_at: None };
 
@@ -372,7 +372,7 @@ pub fn run_auto_calibration(
             Ok((pc_ms, sb_ms, pc_snr, sb_snr)) => {
                 let min_snr = pc_snr.min(sb_snr);
                 if min_snr >= 4.2 && sb_ms > pc_ms + 20.0 {
-                    let delay = (sb_ms - pc_ms).round().clamp(0.0, 1200.0) as u32;
+                    let delay = (sb_ms - pc_ms).round().clamp(0.0, 2000.0) as u32;
                     let offset = delay as i32 - airplay_latency_ms as i32;
                     return CalibrationReport {
                         method: "mic_acoustic".into(),

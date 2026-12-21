@@ -48,6 +48,18 @@ pub fn presets() -> Vec<LatencyPreset> {
             latency_ms: 600,
             description: "高负载无线网络抗波动超稳档",
         },
+        LatencyPreset {
+            id: "long_1200",
+            label: "1200ms 宽裕缓冲",
+            latency_ms: 1200,
+            description: "远距离穿墙或多设备重度抢占信道时使用",
+        },
+        LatencyPreset {
+            id: "max_2000",
+            label: "2000ms 满级稳流",
+            latency_ms: 2000,
+            description: "对齐苹果原生 AirPlay 2 秒大缓冲，极端网络也绝不断音",
+        },
     ]
 }
 
@@ -64,11 +76,10 @@ pub fn validate_latency_ms(latency_ms: u32) -> Result<(), ()> {
 pub fn latency_frames(latency_ms: u32) -> Result<(u32, u32), ()> {
     validate_latency_ms(latency_ms)?;
     // AirPlay SETUP `latencyMin` = 250 ms (11025 frames, wireless-surround hardware floor),
-    // while `latencyMax` (>= 2000 ms = 88200 frames) sizes the receiver's RAM ring buffer so
-    // jitter bursts never overflow `latencyMax` and trigger a buffer flush/pause!
-    // Actual playback delay is governed by PT=84 `rtp_ts - cur_pos_rtp` (`render_delay_ms`).
+    // while `latencyMax` always reserves >= 1000 ms extra RAM ring-buffer headroom above `latency_ms`
+    // (at least 2500 ms) so even a 2000 ms target delay never overflows `latencyMax`!
     let min_ms = latency_ms.min(250);
-    let max_ms = latency_ms.max(2000);
+    let max_ms = (latency_ms + 1000).max(2500);
     Ok((min_ms * 44_100 / 1000, max_ms * 44_100 / 1000))
 }
 

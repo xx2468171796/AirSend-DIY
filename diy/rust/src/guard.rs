@@ -86,7 +86,11 @@ pub fn guarded_active<T>(hook: &'static str, f: impl FnOnce() -> Option<T>) -> O
 }
 
 #[cfg(test)]
+static TEST_RUNTIME_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
 pub fn with_active_for_test<T>(dir: PathBuf, f: impl FnOnce() -> T) -> T {
+    let _serial = TEST_RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let prev = DIY_RUNTIME_ACTIVE.swap(true, Ordering::SeqCst);
     let lock = DATA_DIR.get_or_init(|| Mutex::new(None));
     let old_dir = lock.lock().unwrap().replace(dir);

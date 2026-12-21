@@ -149,15 +149,15 @@ export function DualVolumeMasterPanel(props: {
         </FormField>
 
         <FormField
-          label="双端声音同步延迟补偿（本机延后毫秒数）"
+          label="双端声音同步延迟补偿（0–2000 ms · 本机延后毫秒数）"
           htmlFor="home-sync-delay"
-          hint="若感觉电脑比回音壁先响就往右调大，电脑比回音壁慢就往左调小；或点右上「一键自动声学校准」"
+          hint="若感觉电脑比回音壁先响就往右调大（最高可延后 2000 ms），电脑比回音壁慢就往左调小；或点右上「一键自动声学校准」"
         >
           <Slider
             id="home-sync-delay"
             label="双端声音同步延迟补偿"
             min={0}
-            max={600}
+            max={2000}
             step={5}
             unit=" ms"
             withInput
@@ -177,19 +177,37 @@ export function DualVolumeMasterPanel(props: {
               size="sm"
               variant="outline"
               onClick={() =>
-                void props.onSyncDelayCommit(Math.max(0, props.routing.sync_delay_ms - 10))
+                void props.onSyncDelayCommit(Math.max(0, props.routing.sync_delay_ms - 50))
               }
             >
-              电脑慢了 -10ms
+              -50ms
             </Button>
             <Button
               size="sm"
               variant="outline"
               onClick={() =>
-                void props.onSyncDelayCommit(Math.min(600, props.routing.sync_delay_ms + 10))
+                void props.onSyncDelayCommit(Math.max(0, props.routing.sync_delay_ms - 10))
               }
             >
-              电脑快了 +10ms
+              -10ms
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void props.onSyncDelayCommit(Math.min(2000, props.routing.sync_delay_ms + 10))
+              }
+            >
+              +10ms
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void props.onSyncDelayCommit(Math.min(2000, props.routing.sync_delay_ms + 50))
+              }
+            >
+              +50ms
             </Button>
             <Button
               size="sm"

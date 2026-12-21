@@ -86,7 +86,7 @@ pub fn recommended_render_delay_ms(latency_ms: Option<u32>) -> Option<u32> {
         let dir = guard::data_dir();
         let mut cfg = settings::load_config(&dir);
         if cfg.auto_sync_track {
-            let tracked = (clamped as i32 + cfg.sync_offset_ms).clamp(0, 1200) as u32;
+            let tracked = (clamped as i32 + cfg.sync_offset_ms).clamp(0, 2000) as u32;
             if tracked != cfg.sync_delay_ms {
                 cfg.sync_delay_ms = tracked;
                 if let Ok(saved) = settings::save_config(&dir, cfg) {
@@ -470,22 +470,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inactive_hooks_return_none_to_preserve_upstream_tests() {
+    fn hooks_preserve_upstream_when_inactive_and_track_up_to_2000ms_when_active() {
         assert!(validate_latency(50).is_none());
         assert!(cooldown_override().is_none());
         assert!(select_timing_protocol(true, false).is_none());
-    }
 
-    #[test]
-    fn active_hooks_enable_ntp_and_auto_track_sync_delay() {
         let tmp = std::env::temp_dir().join("airsend-diy-unit-test");
         let _ = std::fs::remove_dir_all(&tmp);
         guard::with_active_for_test(tmp.clone(), || {
             assert_eq!(select_timing_protocol(true, false), Some(TimingProtocol::Ntp));
             assert_eq!(recommended_render_delay_ms(Some(320)), Some(320));
-            assert_eq!(recommended_render_delay_ms(Some(450)), Some(450));
+            assert_eq!(recommended_render_delay_ms(Some(2000)), Some(2000));
             let st = dispatch_ipc("get_state", None).unwrap();
-            assert_eq!(st["config"]["sync_delay_ms"], 355);
+            assert_eq!(st["config"]["sync_delay_ms"], 1905);
             let res = dispatch_ipc(
                 "apply_tuning_preset",
                 Some(json!({ "preset": "super_bass" })),

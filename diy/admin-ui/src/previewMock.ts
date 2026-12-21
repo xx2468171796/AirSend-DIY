@@ -38,6 +38,18 @@ export const PREVIEW_PRESETS: LatencyPreset[] = [
     latency_ms: 600,
     description: "跨墙或信道拥挤环境下稳如磐石，仍比手机 AirPlay 快 3 倍",
   },
+  {
+    id: "long_1200",
+    label: "1200ms 宽裕缓冲",
+    latency_ms: 1200,
+    description: "远距离穿墙或多设备重度抢占信道时使用",
+  },
+  {
+    id: "max_2000",
+    label: "2000ms 满级稳流",
+    latency_ms: 2000,
+    description: "对齐苹果原生 AirPlay 2 秒大缓冲，极端网络也绝不断音",
+  },
 ];
 
 export const PREVIEW_TUNING_PRESETS: TuningPresetInfo[] = [

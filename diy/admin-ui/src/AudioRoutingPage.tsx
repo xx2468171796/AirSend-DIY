@@ -249,11 +249,11 @@ export function AudioRoutingPage(props: AudioRoutingPageProps) {
                 }
               >
                 <FormSection>
-                  <FormField label="TCL Q95K 校准延迟档位" htmlFor="latency-preset-tiles" full>
+                  <FormField label="TCL Q95K 校准延迟档位 (250–2000 ms)" htmlFor="latency-preset-tiles" full>
                     <ChoiceTiles
                       id="latency-preset-tiles"
                       label="TCL Q95K 校准延迟档位"
-                      columns={4}
+                      columns={3}
                       value={activePresetValue}
                       onValueChange={(msStr) => void applyLatencyNow(Number(msStr))}
                       options={props.presets.map((p) => ({
@@ -265,16 +265,16 @@ export function AudioRoutingPage(props: AudioRoutingPageProps) {
                   </FormField>
 
                   <FormField
-                    label="精细目标缓冲延迟 (250–1200 ms)"
+                    label="精细目标缓冲延迟 (250–2000 ms)"
                     htmlFor="custom-latency-slider"
-                    hint={`当前已生效：${props.latencyMs} ms（内部自动分配 ≥2000 ms 防溢出环形缓冲余量，彻底杜绝暂停重播）`}
+                    hint={`当前已生效：${props.latencyMs} ms（内部自动预留 +1000 ms / 最高 3000 ms 防溢出环形缓冲余量，彻底杜绝暂停重播）`}
                     full
                   >
                     <Slider
                       id="custom-latency-slider"
                       label="精细目标缓冲延迟"
                       min={250}
-                      max={1200}
+                      max={2000}
                       step={10}
                       unit=" ms"
                       withInput

@@ -31,7 +31,7 @@ const DEVICE_BUFFER_HNS: i64 = 250_000; // 25 ms shared-mode render buffer
 const DRIFT_SLACK_MS: usize = 14;
 
 pub fn set_delay_ms(delay_ms: u32) {
-    LIVE_DELAY_MS.store(delay_ms.min(1200), Ordering::Relaxed);
+    LIVE_DELAY_MS.store(delay_ms.min(2000), Ordering::Relaxed);
 }
 
 pub fn current_delay_ms() -> u32 {
@@ -133,7 +133,7 @@ fn render_loop(
         let render: IAudioRenderClient = client.GetService().map_err(|e| e.to_string())?;
 
         let init_frames = rate * current_delay_ms() as usize / 1000;
-        let mut queue: VecDeque<i16> = VecDeque::with_capacity((rate * 2) * ch);
+        let mut queue: VecDeque<i16> = VecDeque::with_capacity((rate * 3) * ch);
         queue.resize(init_frames * ch, 0);
         client.Start().map_err(|e| e.to_string())?;
 
@@ -154,7 +154,7 @@ fn render_loop(
                 let drop_frames = (total - delay_frames).min(queue.len() / ch);
                 queue.drain(..drop_frames * ch);
             } else if total + slack < delay_frames && !queue.is_empty() {
-                let pad_frames = (delay_frames - total).min(rate);
+                let pad_frames = (delay_frames - total).min(rate * 2);
                 for _ in 0..(pad_frames * ch) {
                     queue.push_front(0);
                 }

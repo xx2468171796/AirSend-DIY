@@ -282,7 +282,7 @@ export function SoundbarVolumeSection(props: {
           <FormField
             label="切换缓冲档位时自动联动更新同步延迟"
             htmlFor="auto-sync-track"
-            hint="开启后当您在 250ms / 320ms / 450ms 之间切换无线缓冲时，双端同步延迟会自动保持对齐"
+            hint="开启后当您在 250ms–2000ms 之间切换无线缓冲时，双端同步延迟会自动保持对齐"
           >
             <Switch
               id="auto-sync-track"
@@ -292,17 +292,17 @@ export function SoundbarVolumeSection(props: {
           </FormField>
 
           <FormField
-            label="电脑本机延迟对齐补偿 (0–600 ms 拖动实时生效)"
+            label="电脑本机延迟对齐补偿 (0–2000 ms 拖动实时生效)"
             htmlFor="sync-delay-slider"
-            hint={`当前本机延后 ${props.routing.sync_delay_ms} ms 与回音壁对齐（拖动滑块无需重启流，即时改变相位）`}
+            hint={`当前本机延后 ${props.routing.sync_delay_ms} ms 与回音壁对齐（拖动滑块或直接输入 0–2000 数值无需重启流，即时生效）`}
             full
           >
             <Slider
               id="sync-delay-slider"
               label="电脑本机延迟对齐补偿"
               min={0}
-              max={600}
-              step={2}
+              max={2000}
+              step={5}
               unit=" ms"
               withInput
               value={props.routing.sync_delay_ms}

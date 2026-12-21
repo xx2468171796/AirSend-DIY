@@ -29,7 +29,7 @@ pub enum LocalOutput {
 }
 
 pub const DEFAULT_SYNC_DELAY_MS: u32 = 225;
-pub const MAX_SYNC_DELAY_MS: u32 = 1200;
+pub const MAX_SYNC_DELAY_MS: u32 = 2000;
 pub const DEFAULT_SYNC_OFFSET_MS: i32 = -95;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,7 +81,7 @@ pub struct DiyRoutingConfig {
     pub system_device_id: Option<String>,
     /// Soundbar only, or PC speakers delayed to play in sync with the soundbar.
     pub local_output: LocalOutput,
-    /// How long PC speakers are delayed in `Sync` mode (`0..=1200` ms).
+    /// How long PC speakers are delayed in `Sync` mode (`0..=2000` ms).
     pub sync_delay_ms: u32,
     /// Automatically adjust `sync_delay_ms` when AirPlay `latency_ms` changes.
     #[serde(default = "default_true")]
@@ -141,7 +141,7 @@ impl DiyRoutingConfig {
             self.sync_delay_ms = DEFAULT_SYNC_DELAY_MS;
         }
         self.sync_delay_ms = self.sync_delay_ms.min(MAX_SYNC_DELAY_MS);
-        self.sync_offset_ms = self.sync_offset_ms.clamp(-600, 600);
+        self.sync_offset_ms = self.sync_offset_ms.clamp(-2000, 2000);
         let cap = if self.allow_full_volume { 100 } else { 60 };
         self.saved_hw_volume = Some(self.saved_hw_volume.unwrap_or(20).clamp(0, cap));
         self.software_eq = self.software_eq.normalized();

@@ -379,7 +379,7 @@ export function useAirSendState() {
   const handleApplyLatency = async (ms: number) => {
     await backend.confirmLatency(ms); setLatencyMs(ms);
     if (routing.auto_sync_track) {
-      const tracked = Math.max(0, Math.min(1200, ms + routing.sync_offset_ms));
+      const tracked = Math.max(0, Math.min(2000, ms + routing.sync_offset_ms));
       setRouting(await backend.setSyncDelay({ sync_delay_ms: tracked, airplay_latency_ms: ms }));
     }
     const firstDev = devices.find((d) => activeStreams.some((s) => s.ip === primaryIpOf(d)));
