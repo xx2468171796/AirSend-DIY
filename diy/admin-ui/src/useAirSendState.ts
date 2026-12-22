@@ -30,6 +30,7 @@ export function useAirSendState() {
   const sbDragAtRef = useRef(0);
   const pcDragAtRef = useRef(0);
   const syncDragAtRef = useRef(0);
+  const cancelAutoConnectRef = useRef(false);
 
   const [devices, setDevices] = useState<Device[]>([]);
   const [activeStreams, setActiveStreams] = useState<StreamingInfo[]>([]);
@@ -191,12 +192,13 @@ export function useAirSendState() {
       setVolumePct(remembered);
       appendLog("音频控制台初始化完成", sb?.model ?? "本机 WASAPI");
 
-      if (streams.length === 0) {
+      if (streams.length === 0 && !cancelAutoConnectRef.current) {
         try {
           const res = await tryReconnectRememberedDevice({
             discovered: discoveredRef.current, syncKnownDevices, defaultLat: lat,
             rememberedVol: remembered, allowFull: diy.config.allow_full_volume,
-            isCancelled: () => cancelled, onTargetIp: setTargetSoundbarIp, onBusy: setBusyDeviceId,
+            isCancelled: () => cancelled || cancelAutoConnectRef.current,
+            onTargetIp: setTargetSoundbarIp, onBusy: setBusyDeviceId,
           });
           if (res) {
             setLatencyMs(res.latencyMs);
@@ -215,6 +217,7 @@ export function useAirSendState() {
   }, []);
 
   const handleConnect = async (device: Device) => {
+    cancelAutoConnectRef.current = true;
     setActionBusy(true); setBusyDeviceId(device.id); setStreamError(null);
     try {
       const ip = primaryIpOf(device);
@@ -248,6 +251,7 @@ export function useAirSendState() {
   };
 
   const handleDisconnect = async (device: Device) => {
+    cancelAutoConnectRef.current = true;
     setActionBusy(true);
     try {
       if (activeStreams.length <= 1) { await backend.stopStreaming(); setActiveStreams([]); }
@@ -262,6 +266,7 @@ export function useAirSendState() {
   };
 
   const handleStopAll = async () => {
+    cancelAutoConnectRef.current = true;
     setActionBusy(true);
     try {
       await backend.stopStreaming();

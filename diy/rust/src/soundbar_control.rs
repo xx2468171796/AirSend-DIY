@@ -7,10 +7,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const NSDK_PORT: u16 = 8080;
 const IO_TIMEOUT: Duration = Duration::from_millis(1200);
+static VOL_GUARD_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+pub fn bump_volume_guard_epoch() -> u64 {
+    VOL_GUARD_EPOCH.fetch_add(1, Ordering::SeqCst) + 1
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SoundbarStatus {
@@ -158,13 +164,14 @@ fn set_hw_volume(ip: IpAddr, vol: i32) -> Result<(), String> {
 }
 
 /// Converts a desired Q95K hardware volume into the AirPlay linear scalar (`0.0..=1.0`)
-/// whose `20 * log10(v)` dB value maps back onto `vol` under StreamSDK's `-30 dB .. 0 dB -> 0 .. 100` curve.
+/// whose `20 * log10(v)` dB value maps back onto `vol` under TCL Q95K's measured `-24 dB .. 0 dB -> 0 .. 100` curve
+/// (previously `-30 dB` sent `-23.7 dB` for `21%`, which Q95K mapped to `player:volume = 1%`!).
 pub fn airplay_scalar_for_hw_volume_capped(vol: i32, cap: i32) -> f32 {
     let clamped = vol.clamp(0, cap.clamp(1, 100));
     if clamped <= 0 {
         return 0.0;
     }
-    let target_db = -30.0_f32 * (1.0 - (clamped as f32 / 100.0));
+    let target_db = -24.0_f32 * (1.0 - (clamped as f32 / 100.0));
     10.0_f32.powf(target_db / 20.0).clamp(0.001, 1.0)
 }
 
@@ -216,15 +223,29 @@ pub fn ensure_awake_for_streaming_with_cap(
     let user_cap = if allow_full { 100 } else { USER_MAX_HW_VOLUME };
     let ap_scalar = airplay_scalar_for_hw_volume_capped(vol, user_cap);
     tracing::info!(%ip, ?current, ?remembered_vol, vol, max_volume, ap_scalar, "Soundbar hardware volume prepared for streaming");
+    Some(ap_scalar)
+}
+
+/// Anchors hardware volume restoration strictly *after* AirPlay RTSP `RECORD` and `SET_PARAMETER volume`
+/// actually start (called from `start_hot_switch_capture`), so slow `connect_pair` handshakes (2.5s..5s)
+/// never outlast the volume guard! Cancels immediately if the user manually changes volume or stops streaming.
+pub fn enforce_volume_after_stream_live(ip: IpAddr, remembered_vol: Option<i32>, allow_full: bool) {
+    let my_epoch = bump_volume_guard_epoch();
     std::thread::spawn(move || {
-        for wait_ms in [900u64, 1500] {
+        let max_volume = read_i32_node(ip, "player:maxVolume").unwrap_or(100).max(1);
+        let vol = pick_stream_volume_with_cap(remembered_vol, max_volume, allow_full);
+        for wait_ms in [180u64, 420, 800, 1200] {
             std::thread::sleep(Duration::from_millis(wait_ms));
-            if read_i32_node(ip, "player:volume").is_some_and(|now| now != vol) {
+            if !crate::multi_capture::is_streaming_active()
+                || VOL_GUARD_EPOCH.load(Ordering::SeqCst) != my_epoch
+            {
+                return;
+            }
+            if read_i32_node(ip, "player:volume").is_some_and(|now| (now - vol).abs() >= 2) {
                 let _ = set_hw_volume(ip, vol);
             }
         }
     });
-    Some(ap_scalar)
 }
 
 pub fn ensure_awake_for_streaming(ip: IpAddr, remembered_vol: Option<i32>) -> Option<f32> {
@@ -312,6 +333,7 @@ pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatu
             }
         }
         SoundbarCommand::SetVolume { volume } => {
+            let _ = bump_volume_guard_epoch();
             let v = volume.clamp(0, 100);
             let cur_max = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
             if v > cur_max {
@@ -322,6 +344,7 @@ pub fn execute_command(ip: IpAddr, cmd: SoundbarCommand) -> Result<SoundbarStatu
             let _ = nsdk_set_value(ip, "settings:/mediaPlayer/volume", "value", json!({ "type": "i32_", "i32_": v }));
         }
         SoundbarCommand::StepVolume { delta } => {
+            let _ = bump_volume_guard_epoch();
             let cur = read_i32_node(ip, "player:volume").unwrap_or(20);
             let next = (cur + delta).clamp(0, 100);
             let cur_max = read_i32_node(ip, "player:maxVolume").unwrap_or(100).clamp(1, 100);
@@ -396,7 +419,7 @@ mod tests {
         for target in [10, 20, 25, 35, 55, 60] {
             let scalar = airplay_scalar_for_hw_volume(target);
             let db = 20.0 * scalar.log10();
-            let q95k_mapped = ((30.0 + db) / 30.0 * 100.0).round() as i32;
+            let q95k_mapped = ((24.0 + db) / 24.0 * 100.0).round() as i32;
             assert_eq!(q95k_mapped, target);
         }
     }

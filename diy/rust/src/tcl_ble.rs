@@ -125,44 +125,46 @@ mod win_impl {
 
     fn apply_single_action(
         w_ch: &GattCharacteristic,
-        status_valid: bool,
-        cur_power: bool,
+        st: &BleHardwareStatus,
         act: &BleAction,
     ) {
         match *act {
-            // NEVER fire blind CMD_POWER_TOGGLE (0x06) unless we received a real 199B status packet
-            // confirming `cur_power != target_on` — otherwise an unparsed default `false` toggles an
-            // already-on soundbar OFF into standby!
-            BleAction::SetPower(target_on) if status_valid && cur_power != target_on => {
+            // NEVER fire blind toggle/state commands unless `status_valid` is true and state differs!
+            BleAction::SetPower(target_on) if st.status_valid && st.power_on != target_on => {
                 let _ = write_pkt(w_ch, &build_frame(CMD_POWER_TOGGLE, 0, 0x01));
                 thread::sleep(Duration::from_millis(180));
             }
             BleAction::SetPower(_) => {}
-            BleAction::SetMute(m) => {
+            BleAction::SetMute(m) if !st.status_valid || st.muted != m => {
                 let _ = write_pkt(w_ch, &build_frame(CMD_MUTE, u8::from(m), 0x01));
                 thread::sleep(Duration::from_millis(70));
             }
+            BleAction::SetMute(_) => {}
             BleAction::SetInput(code) => {
                 let _ = write_pkt(w_ch, &build_frame(CMD_INPUT, code, 0x01));
                 thread::sleep(Duration::from_millis(120));
             }
-            BleAction::SetSoundMode(mode) => {
+            BleAction::SetSoundMode(mode) if !st.status_valid || st.sound_mode_code != mode.min(6) => {
                 let _ = write_pkt(w_ch, &build_frame(CMD_SOUND_MODE, mode.min(6), 0x01));
                 thread::sleep(Duration::from_millis(90));
             }
-            BleAction::SetToneLevel(lvl) => {
+            BleAction::SetSoundMode(_) => {}
+            BleAction::SetToneLevel(lvl) if !st.status_valid || st.tone_level != lvl.clamp(-5, 5) => {
                 let raw = (lvl.clamp(-5, 5) + 6) as u8;
                 let _ = write_pkt(w_ch, &build_frame(CMD_TONE_LEVEL, raw, 0x01));
                 thread::sleep(Duration::from_millis(70));
             }
-            BleAction::SetNightMode(on) => {
+            BleAction::SetToneLevel(_) => {}
+            BleAction::SetNightMode(on) if !st.status_valid || st.night_mode != on => {
                 let _ = write_pkt(w_ch, &build_frame(CMD_NIGHT_MODE, u8::from(on), 0x01));
                 thread::sleep(Duration::from_millis(70));
             }
-            BleAction::SetVoiceEnhance(on) => {
+            BleAction::SetNightMode(_) => {}
+            BleAction::SetVoiceEnhance(on) if !st.status_valid || st.voice_enhance != on => {
                 let _ = write_pkt(w_ch, &build_frame(CMD_VOICE_ENHANCE, u8::from(on), 0x01));
                 thread::sleep(Duration::from_millis(70));
             }
+            BleAction::SetVoiceEnhance(_) => {}
             BleAction::SetChannelTrim { idx, val } => {
                 let v = if idx == 8 { val.clamp(0, 2) } else { val.clamp(-5, 5) };
                 let _ = write_pkt(w_ch, &build_indexed_frame(CMD_CHANNEL_TRIM, idx, v, 0x01));
@@ -279,7 +281,7 @@ mod win_impl {
         drain_packets(&rx, 450, true, &mut status);
 
         for act in actions {
-            apply_single_action(&w_ch, status.status_valid, status.power_on, act);
+            apply_single_action(&w_ch, &status, act);
         }
 
         let _ = write_pkt(&w_ch, &build_frame(CMD_STATUS, 0, 0x05));

@@ -171,7 +171,7 @@ export function airplayScalarForHwVol(pct: number, allowFull = false): number {
   const cap = allowFull ? 100 : 60;
   const clamped = Math.max(0, Math.min(cap, pct));
   if (clamped <= 0) return 0;
-  const db = -30 * (1 - clamped / 100);
+  const db = -24 * (1 - clamped / 100);
   return Math.min(1, Math.max(0.001, Math.pow(10, db / 20)));
 }
 

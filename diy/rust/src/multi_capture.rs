@@ -142,10 +142,18 @@ pub fn start_hot_switch_capture(
     {
         let slot = ACTIVE_CONFIG.get_or_init(|| Mutex::new(initial.clone()));
         if let Ok(mut guard) = slot.lock() {
-            *guard = initial;
+            *guard = initial.clone();
         }
     }
     STREAMING_ACTIVE.store(true, Ordering::SeqCst);
+    if let Ok(ip) = crate::hooks::active_soundbar_ip(None) {
+        crate::soundbar_control::enforce_volume_after_stream_live(
+            ip,
+            initial.saved_hw_volume,
+            initial.allow_full_volume,
+        );
+        crate::soundbar_takeover::on_stream_starting_async(data_dir.clone(), ip);
+    }
 
     let (out_tx, out_rx) = capture_channel(policy);
     let running = Arc::new(AtomicBool::new(true));

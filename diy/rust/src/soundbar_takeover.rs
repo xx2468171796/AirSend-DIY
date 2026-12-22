@@ -8,10 +8,18 @@ use serde_json::Value;
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex, OnceLock,
+};
 
 const SNAPSHOT_FILE: &str = "diy-tv-snapshot.json";
 static STATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static TAKEOVER_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+pub fn bump_takeover_epoch() -> u64 {
+    TAKEOVER_EPOCH.fetch_add(1, Ordering::SeqCst) + 1
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -323,6 +331,7 @@ pub fn apply_hardware_command(dir: &Path, patch: &Value) -> Result<TakeoverOverv
 /// standby (`status_valid && !power_on`), waiting ~1.3s for MCU boot so RTSP RECORD switches cleanly
 /// to `input = 8 (Wi-Fi AirPlay)` instead of booting onto `HDMI eARC (1)`.
 pub fn pre_snapshot_wifi_before_stream(dir: &Path, ip: IpAddr) {
+    let _ = bump_takeover_epoch();
     let lock = STATE_LOCK.get_or_init(|| Mutex::new(()));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load_store(dir);
@@ -355,6 +364,7 @@ pub fn pre_snapshot_wifi_before_stream(dir: &Path, ip: IpAddr) {
 }
 
 pub fn on_stream_starting_async(dir: PathBuf, ip: IpAddr) {
+    let my_epoch = bump_takeover_epoch();
     let store = load_store(&dir);
     if !store.auto_takeover_bypass {
         return;
@@ -363,8 +373,13 @@ pub fn on_stream_starting_async(dir: PathBuf, ip: IpAddr) {
     let pc_vol = cfg.saved_hw_volume.unwrap_or(soundbar_control::DEFAULT_HW_VOLUME);
     let allow_full = cfg.allow_full_volume;
     let _ = std::thread::Builder::new().name("diy-takeover-enter".into()).spawn(move || {
-        // Wait 900ms so AirPlay RTSP SETUP + RECORD finishes switching Q95K onto Wi-Fi (8) first!
-        std::thread::sleep(std::time::Duration::from_millis(900));
+        // Called from `start_hot_switch_capture` (after RTSP RECORD); wait 550ms for SET_PARAMETER volume to settle.
+        std::thread::sleep(std::time::Duration::from_millis(550));
+        if !crate::multi_capture::is_streaming_active()
+            || TAKEOVER_EPOCH.load(Ordering::SeqCst) != my_epoch
+        {
+            return;
+        }
         if let Ok(res) = enter_pc_takeover(&dir, ip, pc_vol, allow_full) {
             if let Ok(val) = serde_json::to_value(&res) {
                 crate::ai_api::emit_ui_event("diy://takeover-updated", &val);
@@ -374,6 +389,7 @@ pub fn on_stream_starting_async(dir: PathBuf, ip: IpAddr) {
 }
 
 pub fn on_stream_stopped_async(dir: PathBuf, ip: IpAddr) {
+    let stop_epoch = TAKEOVER_EPOCH.load(Ordering::SeqCst);
     let store = load_store(&dir);
     if !store.auto_takeover_bypass || !store.takeover_active {
         return;
@@ -382,6 +398,14 @@ pub fn on_stream_stopped_async(dir: PathBuf, ip: IpAddr) {
     let switch_tv = store.return_to_tv_on_stop;
     let allow_full = cfg.allow_full_volume;
     let _ = std::thread::Builder::new().name("diy-takeover-restore".into()).spawn(move || {
+        // Debounce 650ms: if a reconnect / new stream starts right after stopping, abort TV HDMI restore
+        // so we NEVER yank the soundbar away from Wi-Fi (8) onto HDMI eARC (1) mid-stream!
+        std::thread::sleep(std::time::Duration::from_millis(650));
+        if crate::multi_capture::is_streaming_active()
+            || TAKEOVER_EPOCH.load(Ordering::SeqCst) != stop_epoch
+        {
+            return;
+        }
         if let Ok(res) = release_to_tv_native(&dir, ip, switch_tv, allow_full) {
             if let Ok(val) = serde_json::to_value(&res) {
                 crate::ai_api::emit_ui_event("diy://takeover-updated", &val);
