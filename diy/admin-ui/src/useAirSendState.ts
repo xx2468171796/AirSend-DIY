@@ -81,14 +81,19 @@ export function useAirSendState() {
     setDevices([...groupDevices(discoveredRef.current).values()].sort((a, b) => a.name.localeCompare(b.name)));
   }, []);
 
-  const live = useLiveResource<{ streams: StreamingInfo[]; session: SessionStatus }>(
+  const live = useLiveResource<{
+    streams: StreamingInfo[];
+    session: SessionStatus;
+    sb: SoundbarStatus | null;
+  }>(
     "airsend-live-streams",
     async () => {
-      const [streams, session] = await Promise.all([
+      const [streams, session, sb] = await Promise.all([
         backend.listStreaming(),
         backend.getSessionStatus().catch(() => ({ generation: 0, mute_status: "off", group_mode: false })),
+        backend.getSoundbarStatus(targetSoundbarIp).catch(() => null),
       ]);
-      return { streams, session };
+      return { streams, session, sb };
     },
     { intervalMs: 3000 },
   );
@@ -97,12 +102,19 @@ export function useAirSendState() {
     if (!live.data) return;
     setActiveStreams(live.data.streams);
     setSessionStatus(live.data.session);
+    if (live.data.sb?.reachable) {
+      setSoundbar(live.data.sb);
+      // Bidirectional sync: mirror real hardware volume when changed via phone app or remote
+      if (live.data.streams.length > 0 && live.data.sb.power === "online" && live.data.sb.volume > 1 && Date.now() - sbDragAtRef.current > 2400) {
+        setVolumePct(Math.min(routing.allow_full_volume ? 100 : 60, live.data.sb.volume));
+      }
+    }
     if (live.data.streams.length > 0) {
       void fetchReceiverVolumesIpc().then(setReceiverVolumes).catch(() => {});
     } else {
       setReceiverVolumes([]);
     }
-  }, [live.data]);
+  }, [live.data, routing.allow_full_volume]);
 
   const startDiscoveryScan = useCallback(async () => {
     discoveredRef.current.clear();
@@ -128,15 +140,16 @@ export function useAirSendState() {
       void backend.getPcAudio().then(setPcAudio).catch(() => {});
       if (!targetSoundbarIp) return;
       void backend.getSoundbarStatus(targetSoundbarIp).then((sb) => {
-        if (sb.reachable) {
-          setSoundbar(sb);
-          setVolumePct(Math.min(routing.allow_full_volume ? 100 : 60, Math.max(0, sb.volume)));
+        if (!sb.reachable) return;
+        setSoundbar(sb);
+        if (activeStreams.length > 0 && sb.power === "online" && sb.volume > 1 && Date.now() - sbDragAtRef.current > 2400) {
+          setVolumePct(Math.min(routing.allow_full_volume ? 100 : 60, sb.volume));
         }
       }).catch(() => {});
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [targetSoundbarIp, routing.allow_full_volume]);
+  }, [targetSoundbarIp, routing.allow_full_volume, activeStreams.length]);
 
   useEffect(() => {
     let cleanupDiscovery: (() => void) | undefined;
@@ -294,6 +307,7 @@ export function useAirSendState() {
   };
 
   const handleSoundbarVolumeCommit = async (pct: number) => {
+    sbDragAtRef.current = Date.now();
     try {
       const { clamped, saved } = await commitSoundbarVolume({
         pct, routing, streaming: activeStreams.length > 0,

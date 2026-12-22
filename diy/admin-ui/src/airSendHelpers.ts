@@ -171,7 +171,7 @@ export function airplayScalarForHwVol(pct: number, allowFull = false): number {
   const cap = allowFull ? 100 : 60;
   const clamped = Math.max(0, Math.min(cap, pct));
   if (clamped <= 0) return 0;
-  const db = -24 * (1 - clamped / 100);
+  const db = -30 * (1 - clamped / 100);
   return Math.min(1, Math.max(0.001, Math.pow(10, db / 20)));
 }
 
@@ -186,13 +186,17 @@ export function pushLiveSoundbarVolume(opts: {
   const cap = opts.allowFull ? 100 : 60;
   const clamped = Math.max(0, Math.min(cap, opts.pct));
   const scalar = airplayScalarForHwVol(clamped, opts.allowFull);
-  void backend.setStreamVolume(scalar, opts.streaming).catch(() => {});
-  if (opts.reachable || opts.targetIp) {
-    void backend
-      .sendSoundbarCommand({ cmd: "set_volume", volume: clamped, ip: opts.targetIp })
-      .then(opts.onSoundbar)
-      .catch(() => {});
-  }
+  // Strictly send AirPlay RTSP volume FIRST, then lock exact integer volume via :8080 so slower
+  // RTSP dB rounding never overwrites the exact 0..100 integer shown on LED & TCL Home mobile app!
+  void (async () => {
+    await backend.setStreamVolume(scalar, opts.streaming).catch(() => {});
+    if (opts.reachable || opts.targetIp) {
+      const sb = await backend
+        .sendSoundbarCommand({ cmd: "set_volume", volume: clamped, ip: opts.targetIp })
+        .catch(() => null);
+      if (sb) opts.onSoundbar(sb);
+    }
+  })();
 }
 
 export async function commitSoundbarVolume(opts: {

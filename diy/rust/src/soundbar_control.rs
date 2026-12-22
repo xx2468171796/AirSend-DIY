@@ -163,15 +163,15 @@ fn set_hw_volume(ip: IpAddr, vol: i32) -> Result<(), String> {
     nsdk_set_value(ip, "player:volume", "value", json!({ "type": "i32_", "i32_": vol }))
 }
 
-/// Converts a desired Q95K hardware volume into the AirPlay linear scalar (`0.0..=1.0`)
-/// whose `20 * log10(v)` dB value maps back onto `vol` under TCL Q95K's measured `-24 dB .. 0 dB -> 0 .. 100` curve
-/// (previously `-30 dB` sent `-23.7 dB` for `21%`, which Q95K mapped to `player:volume = 1%`!).
+/// Converts a desired Q95K hardware volume (`0..=100`, matching front LED & TCL Home mobile app)
+/// into the AirPlay linear scalar (`0.0..=1.0`) whose `20 * log10(v)` dB value maps 1:1 onto `vol`
+/// under Q95K Wi-Fi mode's `-30 dB .. 0 dB -> 0 .. 100` hardware curve.
 pub fn airplay_scalar_for_hw_volume_capped(vol: i32, cap: i32) -> f32 {
     let clamped = vol.clamp(0, cap.clamp(1, 100));
     if clamped <= 0 {
         return 0.0;
     }
-    let target_db = -24.0_f32 * (1.0 - (clamped as f32 / 100.0));
+    let target_db = -30.0_f32 * (1.0 - (clamped as f32 / 100.0));
     10.0_f32.powf(target_db / 20.0).clamp(0.001, 1.0)
 }
 
@@ -419,7 +419,7 @@ mod tests {
         for target in [10, 20, 25, 35, 55, 60] {
             let scalar = airplay_scalar_for_hw_volume(target);
             let db = 20.0 * scalar.log10();
-            let q95k_mapped = ((24.0 + db) / 24.0 * 100.0).round() as i32;
+            let q95k_mapped = ((30.0 + db) / 30.0 * 100.0).round() as i32;
             assert_eq!(q95k_mapped, target);
         }
     }
