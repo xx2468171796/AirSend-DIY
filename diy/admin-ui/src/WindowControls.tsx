@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowDownToLine, Maximize2, Minimize2, Minus, X } from "lucide-react";
+import { Maximize2, Minimize2, Minus, Power, X } from "lucide-react";
 import { Divider, IconButton } from "@ankotti/admin-ui";
 import { desktopWindow, isTauriRuntime } from "./ipc";
 
@@ -49,13 +49,13 @@ export function WindowControls() {
       <Divider orientation="vertical" flush />
       <IconButton
         size="sm"
-        label="隐藏到系统托盘（后台继续推流）"
-        icon={<ArrowDownToLine />}
-        onClick={() => void desktopWindow.hideToTray()}
+        label="彻底退出软件（停止推流并还原电脑声卡与电视）"
+        icon={<Power />}
+        onClick={() => void desktopWindow.quitApp()}
       />
       <IconButton
         size="sm"
-        label="最小化窗口"
+        label="最小化到任务栏"
         icon={<Minus />}
         onClick={() => void desktopWindow.minimize()}
       />
@@ -70,9 +70,9 @@ export function WindowControls() {
       <IconButton
         size="sm"
         variant="danger"
-        label="退出软件（停止推流并还原电脑声卡与电视）"
+        label="关闭窗口（默认最小化到系统托盘，后台继续运行）"
         icon={<X />}
-        onClick={() => void desktopWindow.quitApp()}
+        onClick={() => void desktopWindow.hideToTray()}
       />
     </>
   );

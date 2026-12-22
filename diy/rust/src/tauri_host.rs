@@ -8,7 +8,7 @@ use std::sync::{
 };
 use std::time::Duration;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager};
 
 static EXITING: AtomicBool = AtomicBool::new(false);
 
@@ -50,16 +50,6 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         trigger_clean_exit(&app_for_quit);
     }));
     hooks::activate(dir);
-
-    // Make Alt+F4 / Taskbar "关闭窗口" actually quit cleanly instead of staying trapped in tray!
-    if let Some(win) = app.get_webview_window("main") {
-        let app_for_close = app.clone();
-        win.on_window_event(move |event| {
-            if matches!(event, WindowEvent::CloseRequested { .. }) {
-                trigger_clean_exit(&app_for_close);
-            }
-        });
-    }
 
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some("AirSend-DIY · 超低延迟推流 & 回音壁直控"));

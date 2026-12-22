@@ -356,8 +356,9 @@ export function App() {
   );
 
   return (
-    <AdminShell
-      logo={<img src="/favicon.png" alt="" className="airsend-brand-icon" />}
+    <div className="airsend-desktop-shell">
+      <AdminShell
+        logo={<img src="/favicon.png" alt="" className="airsend-brand-icon" />}
       brand={
         <>
           AirSend <small>DIY 无线音频台</small>
@@ -385,8 +386,9 @@ export function App() {
           <CommandPalette commands={quickCommands} globalShortcut />
           <AppearanceButton />
           <WindowControls />
-        </>
-      }
-    />
+          </>
+        }
+      />
+    </div>
   );
 }
