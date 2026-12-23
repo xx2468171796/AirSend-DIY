@@ -9,7 +9,8 @@
       "modules": [
         "vendor/airplay2-rs/crates/airplay-audio/src/rtp.rs",
         "vendor/airplay2-rs/crates/airplay-audio/src/streamer.rs",
-        "vendor/airplay2-rs/crates/airplay-client/src/connection.rs"
+        "vendor/airplay2-rs/crates/airplay-client/src/connection.rs",
+        "vendor/airplay2-rs/crates/airplay-rtsp/src/connection.rs"
       ],
       "retireWhen": "上游 airplay2-rs 修复 PT=87 64 位纳秒时间戳/RTCP 长度头与 RECORD 后误发 FLUSH 导致 AirTunes 366.0 静音的问题时退役"
     },
@@ -292,6 +293,13 @@
       "what": "启用 PTP SETPEERS (/peer-list-changed)、设置 NTP 非零 SSRC，并移除 RECORD 之后误发的无重握手 FLUSH",
       "why": "AirPlay 2.7.1 在 RECORD 后收到 FLUSH(seq=0,rtptime=0) 会将会话切回暂停冲刷态导致无声",
       "restore": "保留 setup() 中的 SETPEERS 调用并确保 start_live_with_senders 不在 RECORD 后裸发 FLUSH"
+    },
+    {
+      "file": "vendor/airplay2-rs/crates/airplay-rtsp/src/connection.rs",
+      "feature": "airplay2-ptp-rtcp-fix",
+      "what": "RTSP TcpStream 开启 TCP_NODELAY 与 SO_LINGER = 0",
+      "why": "防止进程退出或超时取消时 Windows 残留 240s FIN_WAIT_2 把 TCL Q95K 单线程 airplayd 卡在 CLOSE_WAIT 导致无法重新推流",
+      "restore": "在 RtspConnection::connect 中保留 stream.set_nodelay(true) 与 stream.set_linger(Some(Duration::ZERO))"
     },
     {
       "file": "docs/HANDOFF.md",

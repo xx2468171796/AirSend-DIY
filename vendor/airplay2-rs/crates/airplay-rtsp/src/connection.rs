@@ -45,6 +45,12 @@ impl RtspConnection {
         let stream = TcpStream::connect(self.addr)
             .await
             .map_err(|_| RtspError::ConnectionRefused)?;
+        let _ = stream.set_nodelay(true);
+        // Critical for StreamUnlimited StreamSDK (TCL Q95K) single-worker `airplayd`:
+        // dropping an RTSP socket without SO_LINGER=0 leaves Windows in FIN_WAIT_2 and Q95K in
+        // CLOSE_WAIT for 240s, blocking all new :7000 AirPlay handshakes. SO_LINGER=0 emits TCP RST
+        // on drop/exit so Q95K releases the RTSP session in <1ms even on crash or force-kill.
+        let _ = stream.set_linger(Some(std::time::Duration::ZERO));
         self.stream = Some(stream);
         self.request_in_flight = false;
         Ok(())
