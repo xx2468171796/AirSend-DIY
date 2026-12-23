@@ -83,6 +83,13 @@
       "purpose": "公开 capture_channel 供 HotSwitchCapture 建立恒定零断连输出队列"
     },
     {
+      "file": "crates/airplay-core/src/probe.rs",
+      "anchor": "pub async fn probe_airplay(",
+      "hook": "stream.set_linger(Some(Duration::ZERO))",
+      "feature": "tcl-soundbar-direct-control",
+      "purpose": "RTSP OPTIONS 探测关闭时立即发送 TCP RST，防止残留 240s FIN_WAIT_2 卡死 Q95K 单线程 airplayd"
+    },
+    {
       "file": "crates/airplay-core/src/streaming.rs",
       "anchor": "pub fn validate_latency_ms",
       "hook": "airsend_diy::hooks::validate_latency",

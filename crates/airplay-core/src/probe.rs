@@ -96,6 +96,7 @@ pub async fn probe_airplay(ip: IpAddr, port: u16) -> Result<ProbeResult, ProbeEr
         .await
         .map_err(|_| ProbeError::Timeout(connect_timeout))?
         .map_err(|source| ProbeError::Connect { addr, source })?;
+    let _ = stream.set_linger(Some(Duration::ZERO)); // DIY hook
 
     let request = "OPTIONS * RTSP/1.0\r\n\
          CSeq: 1\r\n\

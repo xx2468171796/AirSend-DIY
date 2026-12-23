@@ -112,17 +112,21 @@ export function useAirSendState() {
 
   const startDiscoveryScan = useCallback(async () => {
     discoveredRef.current.clear();
-    void pinRememberedSoundbar(discoveredRef.current, syncKnownDevices).then((last) => {
-      if (last?.ip) rememberedIpRef.current = last.ip;
-      syncKnownDevices();
-    });
+    void backend.getLastDevice().then((last) => {
+      if (last?.ip) {
+        rememberedIpRef.current = last.ip;
+        syncKnownDevices();
+      }
+    }).catch(() => {});
+    // Only fallback-pin via manual RTSP probe if mDNS hasn't advertised the soundbar after 3.8s (e.g. standby)
+    setTimeout(() => void pinRememberedSoundbar(discoveredRef.current, syncKnownDevices), 3800);
     syncKnownDevices();
     return backend.startDiscovery(
       (dev) => { discoveredRef.current.set(dev.id, dev); syncKnownDevices(); },
       (removedId) => {
         discoveredRef.current.delete(removedId);
         syncKnownDevices();
-        void pinRememberedSoundbar(discoveredRef.current, syncKnownDevices);
+        setTimeout(() => void pinRememberedSoundbar(discoveredRef.current, syncKnownDevices), 1200);
       },
     );
   }, [syncKnownDevices]);
