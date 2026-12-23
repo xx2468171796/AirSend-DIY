@@ -36,16 +36,69 @@ mod win_impl {
     };
     use windows::Devices::Bluetooth::GenericAttributeProfile::{
         GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue,
-        GattCommunicationStatus, GattValueChangedEventArgs, GattWriteOption,
+        GattCommunicationStatus, GattDeviceService, GattValueChangedEventArgs, GattWriteOption,
     };
     use windows::Devices::Bluetooth::{BluetoothCacheMode, BluetoothLEDevice};
-    use windows::Foundation::TypedEventHandler;
+    use windows::Foundation::{AsyncStatus, IAsyncInfo, IAsyncOperation, TypedEventHandler};
     use windows::Storage::Streams::{DataReader, DataWriter};
-    use windows_core::GUID;
+    use windows_core::{GUID, Interface, RuntimeType};
 
     const SERVICE_F500: GUID = GUID::from_u128(0x0000f500_0000_1000_8000_00805f9b34fb);
     const WRITE_UUID: GUID = GUID::from_u128(0xe49a25e0_f69a_11e8_8eb2_f2801f1b9fd1);
     const NOTIFY_UUID: GUID = GUID::from_u128(0xe49a28e1_f69a_11e8_8eb2_f2801f1b9fd1);
+
+    struct BleSessionGuard {
+        svc: Option<GattDeviceService>,
+        dev: Option<BluetoothLEDevice>,
+    }
+
+    impl Drop for BleSessionGuard {
+        fn drop(&mut self) {
+            if let Some(s) = self.svc.take() {
+                let _ = s.Close();
+            }
+            if let Some(d) = self.dev.take() {
+                let _ = d.Close();
+            }
+        }
+    }
+
+    /// Awaits a WinRT `IAsyncOperation<T>` with a hard deadline, explicitly calling `Cancel()` + `Close()`
+    /// on timeout so hung BLE GATT discovery/writes never leak threads, handles, or `BLE_TX_LOCK`.
+    fn await_op<T: RuntimeType>(
+        op: IAsyncOperation<T>,
+        timeout_ms: u64,
+        stage: &str,
+    ) -> Result<T, String> {
+        let info: IAsyncInfo = op.cast().map_err(|e| format!("BLE {stage} cast: {e}"))?;
+        let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            match info.Status().map_err(|e| format!("BLE {stage} status: {e}"))? {
+                AsyncStatus::Started => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = info.Cancel();
+                        let _ = info.Close();
+                        return Err(format!("回音壁蓝牙 BLE {stage}超时 ({timeout_ms}ms)"));
+                    }
+                    thread::sleep(Duration::from_millis(15));
+                }
+                AsyncStatus::Completed => {
+                    let res = op.GetResults().map_err(|e| format!("BLE {stage}: {e}"));
+                    let _ = info.Close();
+                    return res;
+                }
+                AsyncStatus::Error => {
+                    let code = info.ErrorCode().map(|h| h.0).unwrap_or(-1);
+                    let _ = info.Close();
+                    return Err(format!("回音壁蓝牙 BLE {stage}失败 (0x{code:08X})"));
+                }
+                _ => {
+                    let _ = info.Close();
+                    return Err(format!("回音壁蓝牙 BLE {stage}已取消"));
+                }
+            }
+        }
+    }
 
     pub fn scan_tcl_ble_addr(timeout_ms: u64) -> Result<(u64, String), String> {
         let watcher = BluetoothLEAdvertisementWatcher::new().map_err(|e| e.to_string())?;
@@ -57,13 +110,24 @@ mod win_impl {
         >::new(move |_, args| {
             if let Some(a) = args.as_ref() {
                 let addr = a.BluetoothAddress().unwrap_or(0);
-                let name = a
-                    .Advertisement()
-                    .and_then(|ad| ad.LocalName())
+                if addr == 0 {
+                    return Ok(());
+                }
+                let ad_opt = a.Advertisement().ok();
+                let name = ad_opt
+                    .as_ref()
+                    .and_then(|ad| ad.LocalName().ok())
                     .map(|h| h.to_string_lossy())
                     .unwrap_or_default();
+                let has_f500 = ad_opt
+                    .as_ref()
+                    .and_then(|ad| ad.ServiceUuids().ok())
+                    .is_some_and(|uuids| {
+                        (0..uuids.Size().unwrap_or(0))
+                            .any(|i| uuids.GetAt(i).ok() == Some(SERVICE_F500))
+                    });
                 let lower = name.to_ascii_lowercase();
-                if addr != 0 && (lower.starts_with("tcl_") || lower.contains("q95k")) {
+                if has_f500 || lower.starts_with("tcl_") || lower.contains("q95k") {
                     let _ = tx.send((addr, name));
                 }
             }
@@ -85,11 +149,10 @@ mod win_impl {
         let writer = DataWriter::new().map_err(|e| e.to_string())?;
         writer.WriteBytes(pkt).map_err(|e| e.to_string())?;
         let buf = writer.DetachBuffer().map_err(|e| e.to_string())?;
-        let st = ch
+        let op = ch
             .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithoutResponse)
-            .map_err(|e| e.to_string())?
-            .get()
             .map_err(|e| e.to_string())?;
+        let st = await_op(op, 750, "写入指令")?;
         if st != GattCommunicationStatus::Success {
             return Err(format!("BLE write failed: {st:?}"));
         }
@@ -179,53 +242,106 @@ mod win_impl {
         }
     }
 
+    fn open_f500_service(
+        addr: u64,
+        allow_uncached: bool,
+    ) -> Result<(u64, String, BleSessionGuard), String> {
+        let dev = await_op(
+            BluetoothLEDevice::FromBluetoothAddressAsync(addr).map_err(|e| e.to_string())?,
+            1800,
+            "连接设备",
+        )?;
+        let mut session = BleSessionGuard { svc: None, dev: Some(dev) };
+        let d_ref = session.dev.as_ref().unwrap();
+        let ble_name = d_ref.Name().map(|h| h.to_string_lossy()).unwrap_or_default();
+        let cached_svc = d_ref
+            .GetGattServicesForUuidWithCacheModeAsync(SERVICE_F500, BluetoothCacheMode::Cached)
+            .ok()
+            .and_then(|op| await_op(op, 1600, "读取缓存F500服务").ok())
+            .and_then(|res| res.Services().ok())
+            .and_then(|svcs| if svcs.Size().unwrap_or(0) > 0 { svcs.GetAt(0).ok() } else { None });
+        if let Some(svc) = cached_svc {
+            session.svc = Some(svc);
+            return Ok((addr, ble_name, session));
+        }
+        if !allow_uncached {
+            return Err("cached GATT connect timed out".into());
+        }
+        let svc_res = await_op(
+            d_ref
+                .GetGattServicesForUuidWithCacheModeAsync(SERVICE_F500, BluetoothCacheMode::Uncached)
+                .map_err(|e| e.to_string())?,
+            3600,
+            "发现F500服务",
+        )?;
+        let services = svc_res.Services().map_err(|e| e.to_string())?;
+        if services.Size().unwrap_or(0) == 0 {
+            return Err("无法打开回音壁 BLE F500 服务（请先划掉手机 TCL Home App 后台释放蓝牙连接）".into());
+        }
+        session.svc = Some(services.GetAt(0).map_err(|e| e.to_string())?);
+        Ok((addr, ble_name, session))
+    }
+
     pub fn run_transaction(
         hint_addr: Option<u64>,
         actions: &[BleAction],
     ) -> Result<BleHardwareStatus, String> {
         let lock = BLE_TX_LOCK.get_or_init(|| Mutex::new(()));
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-
-        let addr = match hint_addr.or_else(cached_ble_addr) {
-            Some(a) if a != 0 => {
-                set_cached_ble_addr(a);
-                a
+        let lock_deadline = std::time::Instant::now() + Duration::from_millis(1800);
+        let _guard = loop {
+            match lock.try_lock() {
+                Ok(g) => break g,
+                Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= lock_deadline {
+                        return Err("回音壁蓝牙 BLE 通道正忙，请稍后重试".into());
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
             }
-            _ => scan_tcl_ble_addr(2600)?.0,
         };
 
-        let dev = match BluetoothLEDevice::FromBluetoothAddressAsync(addr)
-            .map_err(|e| e.to_string())?
-            .get()
-        {
-            Ok(d) => d,
+        let first_addr = match hint_addr.or_else(cached_ble_addr) {
+            Some(a) if a != 0 => a,
+            _ => scan_tcl_ble_addr(1800)?.0,
+        };
+
+        // Fast path: Cached connect (~300ms when BLE is free). If that times out, scan 1.5s first
+        // to check whether Q95K is advertising (if phone TCL Home holds BLE, Q95K stops advertising).
+        let (addr, ble_name, session) = match open_f500_service(first_addr, false) {
+            Ok(ok) => {
+                set_cached_ble_addr(ok.0);
+                ok
+            }
             Err(_) => {
-                let (fresh, _) = scan_tcl_ble_addr(2600)?;
-                BluetoothLEDevice::FromBluetoothAddressAsync(fresh)
-                    .map_err(|e| e.to_string())?
-                    .get()
-                    .map_err(|e| format!("连接回音壁 BLE 失败: {e}"))?
+                CACHED_BLE_ADDR.store(0, Ordering::Relaxed);
+                let (fresh, _) = scan_tcl_ble_addr(1500).map_err(|_| {
+                    "回音壁蓝牙 BLE 当前正被手机 TCL Home App 占用（请划掉手机 TCL Home 后台或关闭手机蓝牙后再点一次）".to_string()
+                })?;
+                let ok = open_f500_service(fresh, true)?;
+                set_cached_ble_addr(ok.0);
+                ok
             }
         };
 
-        let ble_name = dev.Name().map(|h| h.to_string_lossy()).unwrap_or_default();
-        let svc_res = dev
-            .GetGattServicesForUuidWithCacheModeAsync(SERVICE_F500, BluetoothCacheMode::Uncached)
-            .map_err(|e| e.to_string())?
-            .get()
-            .map_err(|e| e.to_string())?;
-        let services = svc_res.Services().map_err(|e| e.to_string())?;
-        if services.Size().unwrap_or(0) == 0 {
-            let _ = dev.Close();
-            return Err("无法打开回音壁 BLE F500 服务（若手机打开了 TCL Home App 请先关闭后台）".into());
-        }
-        let svc = services.GetAt(0).map_err(|e| e.to_string())?;
-        let ch_res = svc
-            .GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Uncached)
-            .map_err(|e| e.to_string())?
-            .get()
-            .map_err(|e| e.to_string())?;
-        let chars = ch_res.Characteristics().map_err(|e| e.to_string())?;
+        let svc = session.svc.as_ref().unwrap();
+        let chars = match svc
+            .GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Cached)
+            .ok()
+            .and_then(|op| await_op(op, 1500, "读取缓存特征值").ok())
+            .and_then(|r| r.Characteristics().ok())
+            .filter(|c| c.Size().unwrap_or(0) >= 2)
+        {
+            Some(c) => c,
+            None => await_op(
+                svc.GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Uncached)
+                    .map_err(|e| e.to_string())?,
+                3000,
+                "读取特征值",
+            )?
+            .Characteristics()
+            .map_err(|e| e.to_string())?,
+        };
 
         let (mut write_ch, mut notify_ch) = (None, None);
         for i in 0..chars.Size().unwrap_or(0) {
@@ -240,8 +356,6 @@ mod win_impl {
             }
         }
         let (Some(w_ch), Some(n_ch)) = (write_ch, notify_ch) else {
-            let _ = svc.Close();
-            let _ = dev.Close();
             return Err("回音壁 BLE 特征值缺失".into());
         };
 
@@ -263,12 +377,11 @@ mod win_impl {
             },
         );
         let token = n_ch.ValueChanged(&handler).map_err(|e| e.to_string())?;
-        let _ = n_ch
-            .WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue::Notify,
-            )
-            .map_err(|e| e.to_string())?
-            .get();
+        if let Ok(op) = n_ch.WriteClientCharacteristicConfigurationDescriptorAsync(
+            GattClientCharacteristicConfigurationDescriptorValue::Notify,
+        ) {
+            let _ = await_op(op, 900, "订阅通知");
+        }
 
         let mut status = BleHardwareStatus {
             reachable: true,
@@ -290,14 +403,13 @@ mod win_impl {
         let _ = write_pkt(&w_ch, &build_frame(CMD_FW_VERSION, 0, 0x01));
         drain_packets(&rx, 280, false, &mut status);
 
-        let _ = n_ch
-            .WriteClientCharacteristicConfigurationDescriptorAsync(
-                GattClientCharacteristicConfigurationDescriptorValue::None,
-            )
-            .map(|op| op.get());
+        if let Ok(op) = n_ch.WriteClientCharacteristicConfigurationDescriptorAsync(
+            GattClientCharacteristicConfigurationDescriptorValue::None,
+        ) {
+            let _ = await_op(op, 500, "取消订阅");
+        }
         let _ = n_ch.RemoveValueChanged(token);
-        let _ = svc.Close();
-        let _ = dev.Close();
+        drop(session);
         Ok(status)
     }
     pub fn run_transaction_bounded(
@@ -305,8 +417,7 @@ mod win_impl {
         actions: Vec<BleAction>,
         timeout_ms: u64,
     ) -> Result<BleHardwareStatus, String> {
-        // Always execute WinRT BLE IAsyncOperation::get() on a dedicated MTA worker thread —
-        // calling .get() directly on Tauri's main Win32 STA UI thread deadlocks message marshaling!
+        // Execute WinRT BLE on a dedicated MTA worker thread so STA UI message pump never blocks.
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
             .name("diy-ble-mta".into())
@@ -322,7 +433,7 @@ mod win_impl {
 pub fn query_ble_status(hint_addr: Option<u64>) -> Result<BleHardwareStatus, String> {
     #[cfg(windows)]
     {
-        win_impl::run_transaction_bounded(hint_addr, Vec::new(), 3800)
+        win_impl::run_transaction_bounded(hint_addr, Vec::new(), 8500)
     }
     #[cfg(not(windows))]
     {
@@ -337,7 +448,7 @@ pub fn execute_ble_actions(
 ) -> Result<BleHardwareStatus, String> {
     #[cfg(windows)]
     {
-        win_impl::run_transaction_bounded(hint_addr, actions.to_vec(), 4200)
+        win_impl::run_transaction_bounded(hint_addr, actions.to_vec(), 9500)
     }
     #[cfg(not(windows))]
     {

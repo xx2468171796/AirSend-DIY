@@ -50,7 +50,9 @@ pub fn active_soundbar_ip(explicit: Option<&str>) -> Result<IpAddr, String> {
     if let Some(s) = explicit.filter(|s| !s.trim().is_empty()) {
         let host = s.split(':').next().unwrap_or(s).trim();
         let ip: IpAddr = host.parse().map_err(|e| format!("invalid soundbar IP '{s}': {e}"))?;
-        remember_soundbar_ip(ip);
+        if soundbar_control::query_full_status(ip).reachable {
+            remember_soundbar_ip(ip);
+        }
         return Ok(ip);
     }
     if let Some(slot) = LAST_SOUNDBAR_IP.get() {
@@ -117,16 +119,20 @@ pub fn before_connect_receiver(ip: IpAddr, _initial_volume: Option<f32>) -> Opti
     if !guard::is_active() {
         return None;
     }
-    remember_soundbar_ip(ip);
     dsp_eq::set_soundbar_muted(false);
     let dir = guard::data_dir();
-    crate::soundbar_takeover::pre_snapshot_wifi_before_stream(&dir, ip);
     let cfg = settings::load_config(&dir);
-    soundbar_control::ensure_awake_for_streaming_with_cap(
+    // Wake :8080 StreamSDK FIRST — this returns `Some(scalar)` ONLY if `ip:8080` is a real StreamSDK
+    // soundbar (preventing non-soundbar AirPlay receivers like projectors from poisoning LAST_SOUNDBAR_IP
+    // AND waking Q95K out of `networkStandby` before BLE snapshot/wakeup runs!).
+    let scalar = soundbar_control::ensure_awake_for_streaming_with_cap(
         ip,
         cfg.saved_hw_volume,
         cfg.allow_full_volume,
-    )
+    )?;
+    remember_soundbar_ip(ip);
+    crate::soundbar_takeover::pre_snapshot_wifi_before_stream(&dir, ip);
+    Some(scalar)
 }
 
 pub fn recommended_render_delay_ms(latency_ms: Option<u32>) -> Option<u32> {

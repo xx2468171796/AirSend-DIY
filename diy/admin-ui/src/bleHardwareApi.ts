@@ -152,6 +152,12 @@ export const SOUND_MODE_LABELS: Record<number, string> = {
   6: "自定义",
 };
 
+export type TakeoverSceneMode =
+  | "pc_takeover"
+  | "native_keep_input"
+  | "tv_native"
+  | "factory_reset";
+
 export const bleHardwareApi = {
   async getOverview(refreshBle: boolean): Promise<TakeoverOverview> {
     if (!isTauriRuntime()) return mockOverview;
@@ -167,17 +173,18 @@ export const bleHardwareApi = {
     return res.store;
   },
 
-  async switchScene(scene: "pc_takeover" | "tv_native", streaming: boolean): Promise<TakeoverOverview> {
+  async switchScene(scene: TakeoverSceneMode, streaming: boolean): Promise<TakeoverOverview> {
     if (scene === "tv_native" && streaming) {
       await backend.stopStreaming();
     }
     if (!isTauriRuntime()) {
       mockOverview.store.takeover_active = scene === "pc_takeover";
+      if (scene === "native_keep_input") mockOverview.store.auto_takeover_bypass = false;
       return { ...mockOverview };
     }
     return diyCall<TakeoverOverview>("takeover_scene", {
       scene,
-      switch_to_tv_input: true,
+      switch_to_tv_input: scene === "tv_native" || (scene === "factory_reset" && !streaming),
     });
   },
 

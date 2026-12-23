@@ -3,6 +3,7 @@ import { backend, isTauriRuntime } from "./ipc";
 import { previewState } from "./previewMock";
 import {
   groupDevices,
+  primaryIpOf,
   routesFor,
   type AudioTelemetrySnapshot,
   type Device,
@@ -221,6 +222,39 @@ export async function commitSoundbarVolume(opts: {
   }
   const saved = await backend.saveRouting({ ...opts.routing, saved_hw_volume: clamped });
   return { clamped, saved };
+}
+
+export function sortDevicesPreferSoundbar(
+  items: Iterable<Device>,
+  preferredIp?: string,
+): Device[] {
+  const score = (d: Device): number => {
+    const ip = primaryIpOf(d);
+    if (preferredIp && ip === preferredIp) return 0;
+    const lower = `${d.name} ${d.model ?? ""}`.toLowerCase();
+    if (lower.includes("tcl") || lower.includes("q95k") || lower.includes("q85")) return 1;
+    if (d.supports_airplay2 && d.port === 7000) return 2;
+    if (d.supports_airplay2) return 3;
+    return 4;
+  };
+  return [...items].sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name));
+}
+
+export async function pinRememberedSoundbar(
+  discovered: Map<string, Device>,
+  syncKnownDevices: () => void,
+): Promise<{ ip: string; port: number; name: string } | null> {
+  const last = await backend.getLastDevice().catch(() => null);
+  if (!last?.ip) return null;
+  const already = [...discovered.values()].some((d) => d.addresses.includes(last.ip));
+  if (!already) {
+    const pinned = await backend.addManualDevice(last.ip, last.port, last.name).catch(() => null);
+    if (pinned) {
+      discovered.set(pinned.id, pinned);
+      syncKnownDevices();
+    }
+  }
+  return last;
 }
 
 export async function tryReconnectRememberedDevice(opts: {

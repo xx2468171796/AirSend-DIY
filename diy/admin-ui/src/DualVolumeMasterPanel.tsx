@@ -1,4 +1,4 @@
-import { AppWindow, ShieldCheck, Sparkles, Speaker } from "lucide-react";
+import { AppWindow, RotateCcw, ShieldCheck, Sparkles, Speaker } from "lucide-react";
 import {
   Button,
   ButtonGroup,
@@ -14,6 +14,7 @@ import {
   useNotify,
 } from "@ankotti/admin-ui";
 import { repairPcAudioIpc, togglePreserveNativeFxIpc } from "./airSendHelpers";
+import { bleHardwareApi } from "./bleHardwareApi";
 import type {
   CalibrationReport,
   DiyRoutingConfig,
@@ -72,6 +73,22 @@ export function DualVolumeMasterPanel(props: {
       description="自动识别本机有无 FxSound / Sonar 等虚拟调音软件并搭载跨进程退出防静音看门狗（退出软件或强杀进程 1ms 自动恢复电脑原声，绝不静音）。"
       actions={
         <>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              void bleHardwareApi.switchScene("native_keep_input", props.streaming).then(
+                (ov) =>
+                  ov.ble_error
+                    ? notify(`Wi-Fi 原生后处理已恢复；${ov.ble_error}`, "error")
+                    : notify("已恢复回音壁原有内置音效与 9.1.4 环绕模式"),
+                (err) => notify(errorText(err, "恢复回音壁原有模式失败"), "error"),
+              );
+            }}
+          >
+            <RotateCcw />
+            恢复回音壁原有模式
+          </Button>
           <Button
             size="sm"
             variant="outline"

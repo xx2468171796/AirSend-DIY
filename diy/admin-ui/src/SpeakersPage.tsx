@@ -122,8 +122,13 @@ export function SpeakersPage(props: SpeakersPageProps) {
     }
     const desired: LocalOutput = val === "both" ? "sync" : "soundbar_only";
     await props.onLocalOutputChange(desired);
-    if (!streaming && props.devices[0]) {
-      await props.onConnect(props.devices[0]);
+    if (!streaming) {
+      const preferred =
+        props.devices.find((d) => props.soundbar?.ip && primaryIpOf(d) === props.soundbar.ip) ??
+        props.devices.find((d) => d.supports_airplay2 && d.port === 7000 && d.available !== false) ??
+        props.devices.find((d) => d.supports_airplay2 && d.available !== false) ??
+        props.devices[0];
+      if (preferred) await props.onConnect(preferred);
     }
   };
 

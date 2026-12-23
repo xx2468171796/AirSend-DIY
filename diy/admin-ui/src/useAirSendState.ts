@@ -1,16 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, useLiveResource, useNotify } from "@ankotti/admin-ui";
 import {
-  DEFAULT_ROUTING,
-  airplayScalarForHwVol,
-  commitSoundbarVolume,
-  fetchReceiverVolumesIpc,
-  pushLiveSoundbarVolume,
-  saveSpeakerChannelsIpc,
-  setSingleReceiverVolumeIpc,
-  setStreamQualityIpc,
-  triggerSpeakerUnitTestIpc,
-  tryReconnectRememberedDevice,
+  DEFAULT_ROUTING, airplayScalarForHwVol, commitSoundbarVolume, fetchReceiverVolumesIpc,
+  pinRememberedSoundbar, pushLiveSoundbarVolume, saveSpeakerChannelsIpc, setSingleReceiverVolumeIpc,
+  setStreamQualityIpc, sortDevicesPreferSoundbar, triggerSpeakerUnitTestIpc, tryReconnectRememberedDevice,
 } from "./airSendHelpers";
 import { backend } from "./ipc";
 import { PREVIEW_PRESETS, PREVIEW_QUALITY_PRESETS, PREVIEW_TUNING_PRESETS } from "./previewMock";
@@ -31,6 +24,7 @@ export function useAirSendState() {
   const pcDragAtRef = useRef(0);
   const syncDragAtRef = useRef(0);
   const cancelAutoConnectRef = useRef(false);
+  const rememberedIpRef = useRef<string | undefined>(undefined);
 
   const [devices, setDevices] = useState<Device[]>([]);
   const [activeStreams, setActiveStreams] = useState<StreamingInfo[]>([]);
@@ -78,7 +72,7 @@ export function useAirSendState() {
   );
 
   const syncKnownDevices = useCallback(() => {
-    setDevices([...groupDevices(discoveredRef.current).values()].sort((a, b) => a.name.localeCompare(b.name)));
+    setDevices(sortDevicesPreferSoundbar(groupDevices(discoveredRef.current).values(), rememberedIpRef.current));
   }, []);
 
   const live = useLiveResource<{
@@ -118,10 +112,18 @@ export function useAirSendState() {
 
   const startDiscoveryScan = useCallback(async () => {
     discoveredRef.current.clear();
+    void pinRememberedSoundbar(discoveredRef.current, syncKnownDevices).then((last) => {
+      if (last?.ip) rememberedIpRef.current = last.ip;
+      syncKnownDevices();
+    });
     syncKnownDevices();
     return backend.startDiscovery(
       (dev) => { discoveredRef.current.set(dev.id, dev); syncKnownDevices(); },
-      (removedId) => { discoveredRef.current.delete(removedId); syncKnownDevices(); },
+      (removedId) => {
+        discoveredRef.current.delete(removedId);
+        syncKnownDevices();
+        void pinRememberedSoundbar(discoveredRef.current, syncKnownDevices);
+      },
     );
   }, [syncKnownDevices]);
 
@@ -247,6 +249,8 @@ export function useAirSendState() {
       });
       await backend.patchReceiverPreferences(device.id, { volume: useVol }).catch(() => {});
       await backend.saveLastDevice({ ip, port: route.port, name: device.name });
+      rememberedIpRef.current = ip;
+      syncKnownDevices();
       setTimeout(() => void refreshSoundbar(ip).catch(() => {}), 1500);
       setLatencyMs(useLat);
       setActiveStreams(await backend.listStreaming());
@@ -401,10 +405,7 @@ export function useAirSendState() {
 
   const handleSaveSoftwareEq = async (eq: SoftwareEqConfig) => setRouting(await backend.saveSoftwareEq(eq));
 
-  const handleSaveSpeakerChannels = async (ch: SpeakerChannelsConfig) => {
-    setRouting(await saveSpeakerChannelsIpc(ch));
-  };
-
+  const handleSaveSpeakerChannels = async (ch: SpeakerChannelsConfig) => setRouting(await saveSpeakerChannelsIpc(ch));
   const handleTestSpeakerUnit = async (unit: string) => {
     const msg = await triggerSpeakerUnitTestIpc(unit);
     appendLog(msg, "9.1.4 声道分控"); notify(msg);

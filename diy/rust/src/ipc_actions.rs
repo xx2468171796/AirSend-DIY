@@ -258,20 +258,12 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
                 if let Some(found) = dsp_eq::tuning_presets().into_iter().find(|p| p.id == preset_id) {
                     let bal = cfg.pc_software_eq.balance;
                     cfg.pc_software_eq = SoftwareEqConfig {
-                        enabled: true,
-                        preset: found.id.into(),
-                        preamp_db: found.preamp_db,
-                        bands_db: found.bands_db,
-                        bands_10_db: found.bands_10_db,
-                        bass_db: found.bass_db,
-                        treble_db: found.treble_db,
-                        balance: bal,
-                        stereo_width: found.stereo_width,
-                        loudness: found.loudness,
-                        subsonic_filter: found.subsonic_filter,
-                        dialog_clarity: found.dialog_clarity,
-                        warmth: found.warmth,
-                        night_drc: found.night_drc,
+                        enabled: true, preset: found.id.into(), preamp_db: found.preamp_db,
+                        bands_db: found.bands_db, bands_10_db: found.bands_10_db,
+                        bass_db: found.bass_db, treble_db: found.treble_db, balance: bal,
+                        stereo_width: found.stereo_width, loudness: found.loudness,
+                        subsonic_filter: found.subsonic_filter, dialog_clarity: found.dialog_clarity,
+                        warmth: found.warmth, night_drc: found.night_drc,
                     };
                 }
             }
@@ -426,38 +418,38 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
             serde_json::to_value(status).map_err(|e| e.to_string())
         }
         "takeover_status" => {
-            let refresh_ble = payload
-                .as_ref()
-                .and_then(|v| v.get("refresh_ble"))
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            let ov = crate::soundbar_takeover::query_overview(&dir, refresh_ble);
+            let refresh_ble = payload.as_ref().and_then(|v| v.get("refresh_ble")).and_then(Value::as_bool).unwrap_or(true);
+            let ip = active_soundbar_ip(None).ok();
+            let ov = crate::soundbar_takeover::query_overview(&dir, ip, refresh_ble);
             serde_json::to_value(ov).map_err(|e| e.to_string())
         }
         "takeover_policy" => {
             let raw = payload.ok_or_else(|| "missing takeover_policy payload".to_string())?;
-            let store = crate::soundbar_takeover::update_policy(&dir, &raw)?;
+            let ip = active_soundbar_ip(raw.get("ip").and_then(Value::as_str))?;
+            let cfg = settings::load_config(&dir);
+            let vol = cfg.saved_hw_volume.unwrap_or(soundbar_control::DEFAULT_HW_VOLUME);
+            let store = crate::soundbar_takeover::update_policy_and_sync_hw(&dir, ip, &raw, cfg.allow_full_volume, vol)?;
             let out = json!({ "store": store });
             crate::ai_api::emit_ui_event("diy://takeover-updated", &out);
             Ok(out)
         }
         "takeover_scene" => {
             let raw = payload.ok_or_else(|| "missing takeover_scene payload".to_string())?;
-            let scene = raw
-                .get("scene")
-                .and_then(Value::as_str)
-                .unwrap_or("pc_takeover");
+            let scene = raw.get("scene").and_then(Value::as_str).unwrap_or("pc_takeover");
             let ip = active_soundbar_ip(raw.get("ip").and_then(Value::as_str))?;
             let cfg = settings::load_config(&dir);
-            let ov = if scene == "tv_native" {
-                let switch_in = raw
-                    .get("switch_to_tv_input")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true);
-                crate::soundbar_takeover::release_to_tv_native(&dir, ip, switch_in, cfg.allow_full_volume)?
-            } else {
-                let vol = cfg.saved_hw_volume.unwrap_or(soundbar_control::DEFAULT_HW_VOLUME);
-                crate::soundbar_takeover::enter_pc_takeover(&dir, ip, vol, cfg.allow_full_volume)?
+            let switch_in = raw.get("switch_to_tv_input").and_then(Value::as_bool).unwrap_or(true);
+            let ov = match scene {
+                "tv_native" => crate::soundbar_takeover::release_to_tv_native(&dir, ip, switch_in, cfg.allow_full_volume)?,
+                "native_keep_input" => {
+                    let _ = crate::soundbar_takeover::update_policy(&dir, &json!({ "auto_takeover_bypass": false }));
+                    crate::soundbar_takeover::release_to_tv_native(&dir, ip, false, cfg.allow_full_volume)?
+                }
+                "factory_reset" => crate::soundbar_takeover::reset_to_factory_native(&dir, ip, switch_in, cfg.allow_full_volume)?,
+                _ => {
+                    let vol = cfg.saved_hw_volume.unwrap_or(soundbar_control::DEFAULT_HW_VOLUME);
+                    crate::soundbar_takeover::enter_pc_takeover(&dir, ip, vol, cfg.allow_full_volume)?
+                }
             };
             let out = serde_json::to_value(&ov).map_err(|e| e.to_string())?;
             crate::ai_api::emit_ui_event("diy://takeover-updated", &out);
@@ -465,7 +457,8 @@ pub fn dispatch(action: &str, payload: Option<Value>) -> Result<Value, String> {
         }
         "ble_hw_cmd" => {
             let raw = payload.ok_or_else(|| "missing ble_hw_cmd payload".to_string())?;
-            let ov = crate::soundbar_takeover::apply_hardware_command(&dir, &raw)?;
+            let ip = active_soundbar_ip(raw.get("ip").and_then(Value::as_str))?;
+            let ov = crate::soundbar_takeover::apply_hardware_command(&dir, ip, &raw)?;
             let out = serde_json::to_value(&ov).map_err(|e| e.to_string())?;
             crate::ai_api::emit_ui_event("diy://takeover-updated", &out);
             Ok(out)

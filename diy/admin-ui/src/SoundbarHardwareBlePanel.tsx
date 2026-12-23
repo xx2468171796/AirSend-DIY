@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Laptop, RefreshCw, Tv } from "lucide-react";
+import { Laptop, RefreshCw, RotateCcw, Sparkles, Tv } from "lucide-react";
 import {
   Button,
   ButtonGroup,
@@ -21,6 +21,7 @@ import {
   bleHardwareApi,
   type BleChannelTrims,
   type TakeoverOverview,
+  type TakeoverSceneMode,
 } from "./bleHardwareApi";
 
 const HW_CHANNEL_SPECS: Array<{ key: keyof BleChannelTrims; label: string; hint: string }> = [
@@ -85,22 +86,27 @@ export function SoundbarHardwareBlePanel(props: {
       setChDraft(next.ble.channels);
       setToneDraft(next.ble.tone_level);
     }
-    if (toast) notify(toast);
+    if (next.ble_error) {
+      notify(`Wi-Fi 后处理已同步，但${next.ble_error}`, "error");
+    } else if (toast) {
+      notify(toast);
+    }
   };
 
-  const handleScene = async (scene: "pc_takeover" | "tv_native") => {
+  const handleScene = async (scene: TakeoverSceneMode) => {
     setBusy(true);
     try {
       const next = await bleHardwareApi.switchScene(scene, props.streaming);
-      applyOverview(
-        next,
-        scene === "pc_takeover"
-          ? "已进入电脑母带纯净接管：已备份电视设置并关闭回音壁内置音效染色"
-          : "已释放回音壁给电视：已切回电视输入源并完整恢复原厂观影音效与音量",
-      );
+      const msgMap: Record<TakeoverSceneMode, string> = {
+        pc_takeover: "已进入电脑母带纯净接管：已备份原状态并绕过回音壁内置音效染色",
+        native_keep_input: "已恢复回音壁原有内置音效与 9.1.4 环绕模式（保持当前连接不断流）",
+        tv_native: "已释放回音壁归还给电视：已停止电脑推流、切回电视 eARC 并完整恢复原有音效",
+        factory_reset: "已一键重置回音壁为原厂默认影院全景音效与标准 9.1.4 声道参数",
+      };
+      applyOverview(next, msgMap[scene]);
       if (props.onAfterSceneChange) await props.onAfterSceneChange();
     } catch (err) {
-      notify(errorText(err, "切换双场景接管状态失败"), "error");
+      notify(errorText(err, "切换回音壁模式失败"), "error");
     } finally {
       setBusy(false);
     }
@@ -156,10 +162,28 @@ export function SoundbarHardwareBlePanel(props: {
               size="sm"
               variant={!store?.takeover_active ? "default" : "outline"}
               disabled={busy}
+              onClick={() => void handleScene("native_keep_input")}
+            >
+              <Sparkles />
+              恢复原有内置模式
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
               onClick={() => void handleScene("tv_native")}
             >
               <Tv />
-              释放归还给电视
+              归还给电视
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void handleScene("factory_reset")}
+            >
+              <RotateCcw />
+              重置原厂默认
             </Button>
           </ButtonGroup>
         }
